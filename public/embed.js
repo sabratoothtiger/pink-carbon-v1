@@ -1,6 +1,11 @@
-(async function () {
-    document.addEventListener("DOMContentLoaded", () => {
-    const scriptTag = Array.from(document.getElementsByTagName("script")).find(script => script.hasAttribute("data-pc-subdomain"));
+(function () {
+    // Captured now: document.currentScript is null once the script has finished running.
+    const currentScript = document.currentScript;
+    const init = () => {
+    if (document.querySelector(".pink-carbon-widget")) return; // already loaded; don't add a second button
+    const scriptTag = currentScript && currentScript.hasAttribute("data-pc-subdomain")
+        ? currentScript
+        : Array.from(document.getElementsByTagName("script")).find(script => script.hasAttribute("data-pc-subdomain"));
     const subdomain = scriptTag ? scriptTag.getAttribute("data-pc-subdomain") : null;
     // Talk to the same origin that served this script (so a local embed.js uses the
     // local API); fall back to production.
@@ -935,5 +940,8 @@
         }
     });
     
-  });
+  };
+  // Works whether the script runs before the page has finished loading or after (async, injected).
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+  else init();
 })();

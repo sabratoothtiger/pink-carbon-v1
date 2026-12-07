@@ -14,6 +14,7 @@ const TABS = [
   { label: "Users", icon: "pi pi-users", path: "users" },
   { label: "Imports", icon: "pi pi-download", path: "imports" },
   { label: "Exports", icon: "pi pi-upload", path: "exports" },
+  { label: "Widget", icon: "pi pi-code", path: "widget" },
 ];
 
 export default function AdminNav({ accountId }: AdminNavProps) {
