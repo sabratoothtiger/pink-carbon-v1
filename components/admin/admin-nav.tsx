@@ -8,67 +8,39 @@ interface AdminNavProps {
   accountId: string;
 }
 
-interface AdminNavItem {
-  label: string;
-  icon: string;
-  href?: string; // omitted for not-yet-implemented sections
-}
+// Add a tab here when a new admin section is built.
+const TABS = [
+  { label: "Settings", icon: "pi pi-cog", path: "settings" },
+  { label: "Users", icon: "pi pi-users", path: "users" },
+  { label: "Imports", icon: "pi pi-download", path: "imports" },
+  { label: "Exports", icon: "pi pi-upload", path: "exports" },
+];
 
 export default function AdminNav({ accountId }: AdminNavProps) {
   const pathname = usePathname();
   const basePath = `/account/${accountId}/admin`;
 
-  const items: AdminNavItem[] = [
-    { label: "Overview", icon: "pi pi-th-large", href: basePath },
-    { label: "Exports", icon: "pi pi-download", href: `${basePath}/exports` },
-    { label: "Users", icon: "pi pi-users" },
-    { label: "Settings", icon: "pi pi-cog" },
-    { label: "Billing", icon: "pi pi-credit-card" },
-    { label: "API Keys", icon: "pi pi-key" },
-    { label: "Audit Log", icon: "pi pi-list" },
-  ];
-
   return (
-    // Same surface/border treatment as the app's main icon sidebar
-    // (components/navigation_shell/shell.tsx), styled as an inset panel to
-    // match the card language used elsewhere on this page.
-    <nav
-      className="w-56 flex-shrink-0 self-start rounded-lg border border-solid border-surface-border bg-surface-a p-3"
-      aria-label="Admin sections"
-    >
-      <ul className="flex flex-col gap-1">
-        {items.map((item) => {
-          if (!item.href) {
-            return (
-              <li key={item.label}>
-                <span
-                  className="flex cursor-not-allowed items-center gap-3 rounded-md px-3 py-2 text-sm text-white/40"
-                  aria-disabled="true"
-                >
-                  <i className={item.icon} />
-                  {item.label}
-                </span>
-              </li>
-            );
-          }
-
-          const isActive = pathname === item.href;
-
+    <nav aria-label="Admin sections" className="mb-6 border-b border-app-border">
+      <ul className="m-0 flex list-none flex-wrap gap-1 p-0">
+        {TABS.map((tab) => {
+          const href = `${basePath}/${tab.path}`;
+          const isActive = pathname === href || pathname.startsWith(`${href}/`);
           return (
-            <li key={item.label}>
+            <li key={tab.path}>
               <Link
-                href={item.href}
+                href={href}
                 aria-current={isActive ? "page" : undefined}
                 className={cn(
-                  "flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors",
-                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-500 focus-visible:ring-offset-2",
+                  "-mb-px flex items-center gap-2 whitespace-nowrap border-b-2 px-4 py-3 text-sm font-medium no-underline transition-colors",
+                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-app-accent",
                   isActive
-                    ? "bg-pink-500/10 text-pink-500"
-                    : "text-text-secondary hover:bg-white/5 hover:text-white"
+                    ? "border-app-accent text-app-accent"
+                    : "border-transparent text-app-muted hover:border-app-border hover:text-app-text"
                 )}
               >
-                <i className={item.icon} />
-                {item.label}
+                <i className={tab.icon} aria-hidden="true" />
+                {tab.label}
               </Link>
             </li>
           );

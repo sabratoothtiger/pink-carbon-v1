@@ -1,13 +1,12 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { Button } from "primereact/button";
+import { buttonVariants } from "@/components/ui/button";
 import { Dropdown } from "primereact/dropdown";
-import { Checkbox } from "primereact/checkbox";
-import { SelectButton } from "primereact/selectbutton";
 import { Toast } from "primereact/toast";
 import { format } from "date-fns";
 import {
+  ALL_EXPORT_COLUMN_KEYS,
   DEFAULT_EXPORT_COLUMN_KEYS,
   WORKQUEUE_EXPORT_COLUMNS,
   buildExportRows,
@@ -45,7 +44,12 @@ export default function ExportsPage({ accountId, accountName }: ExportsPageProps
     async function loadYears() {
       try {
         const uniqueYears = await fetchWorkqueueReturnYears(accountId);
-        if (!cancelled) setYears(uniqueYears);
+        if (!cancelled) {
+          setYears(uniqueYears);
+          // Default to the current year when this account has items for it; otherwise stay on All Years.
+          const thisYear = new Date().getFullYear();
+          if (uniqueYears.includes(thisYear)) setSelectedYear(thisYear);
+        }
       } catch (error) {
         console.error("Error fetching return years:", error);
         if (!cancelled) {
@@ -78,7 +82,7 @@ export default function ExportsPage({ accountId, accountName }: ExportsPageProps
     );
   };
 
-  const selectAllColumns = () => setSelectedColumns(DEFAULT_EXPORT_COLUMN_KEYS);
+  const selectAllColumns = () => setSelectedColumns(ALL_EXPORT_COLUMN_KEYS);
   const selectNoColumns = () => setSelectedColumns([]);
 
   const handleExport = async () => {
@@ -151,98 +155,125 @@ export default function ExportsPage({ accountId, accountName }: ExportsPageProps
     }
   };
 
-  return (
-    <div className="max-w-2xl rounded-lg border border-solid border-surface-border bg-surface-a p-6">
-      <Toast ref={toast} position="bottom-left" />
-      <div className="flex items-center gap-3 mb-6">
-        <i className="pi pi-download text-pink-500 text-2xl" />
-        <h2 className="text-lg font-semibold text-white/[.87]">Export Workqueue</h2>
-      </div>
+  const pill = (selected: boolean) =>
+    `rounded-full border px-3 py-1 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-app-accent ${
+      selected
+        ? "border-app-accent bg-app-accent-soft text-app-accent"
+        : "border-app-border bg-app-inset text-app-muted hover:border-app-accent hover:text-app-text"
+    }`;
 
-      <div className="space-y-6">
-        <div>
-          <label htmlFor="export-year" className="text-xs font-medium text-text-secondary block mb-1">
-            Return Year
-          </label>
-          <Dropdown
-            id="export-year"
-            value={selectedYear}
-            options={yearOptions}
-            onChange={(e) => setSelectedYear(e.value)}
-            optionLabel="label"
-            optionValue="value"
-            placeholder="Select Year"
-            className="w-full md:w-64"
-            disabled={loadingYears}
-          />
+  return (
+    <div>
+      <Toast ref={toast} position="bottom-left" />
+      <h1 className="mb-1 mt-0 text-2xl font-semibold text-app-text">Exports</h1>
+      <p className="mb-6 mt-0 text-sm text-app-muted">Download this account&apos;s workqueue as a spreadsheet.</p>
+
+      <section className="app-card overflow-hidden">
+        <div className="border-b border-app-border px-6 py-4">
+          <h2 className="m-0 text-base font-semibold text-app-text">Export workqueue</h2>
+          <p className="mb-0 mt-1 text-sm text-app-muted">Choose what to include, then download.</p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <Checkbox
-            inputId="export-include-completed"
-            checked={includeCompleted}
-            onChange={(e) => setIncludeCompleted(e.checked ?? false)}
-          />
-          <label htmlFor="export-include-completed" className="text-sm text-white/[.87]">
+        <div className="grid gap-6 px-6 py-6">
+          <div className="grid gap-2">
+            <label htmlFor="export-year" className="text-sm font-medium text-app-text">
+              Return year
+            </label>
+            <Dropdown
+              id="export-year"
+              value={selectedYear}
+              options={yearOptions}
+              onChange={(e) => setSelectedYear(e.value)}
+              optionLabel="label"
+              optionValue="value"
+              placeholder="Select Year"
+              className="w-full md:w-64"
+              disabled={loadingYears}
+            />
+          </div>
+
+          <label htmlFor="export-include-completed" className="flex cursor-pointer items-center gap-3 text-sm font-medium text-app-text">
+            <input
+              id="export-include-completed"
+              type="checkbox"
+              className="h-4 w-4 cursor-pointer accent-pink-600"
+              checked={includeCompleted}
+              onChange={(e) => setIncludeCompleted(e.target.checked)}
+            />
             Include completed items
           </label>
-        </div>
 
-        <div>
-          <div className="flex items-center justify-between mb-2">
-            <label className="text-xs font-medium text-text-secondary">Columns</label>
-            <div className="flex gap-3">
-              <button
-                type="button"
-                onClick={selectAllColumns}
-                className="text-xs text-pink-500 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-500 focus-visible:ring-offset-2 rounded"
-              >
-                Select all
-              </button>
-              <button
-                type="button"
-                onClick={selectNoColumns}
-                className="text-xs text-pink-500 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-500 focus-visible:ring-offset-2 rounded"
-              >
-                Select none
-              </button>
+          <div className="grid gap-2">
+            <div className="flex items-center justify-between">
+              <span id="export-columns-label" className="text-sm font-medium text-app-text">
+                Columns
+              </span>
+              <div className="flex gap-3">
+                <button
+                  type="button"
+                  onClick={selectAllColumns}
+                  className="cursor-pointer border-0 bg-transparent p-0 text-xs font-medium text-app-accent hover:underline"
+                >
+                  Select all
+                </button>
+                <button
+                  type="button"
+                  onClick={selectNoColumns}
+                  className="cursor-pointer border-0 bg-transparent p-0 text-xs font-medium text-app-accent hover:underline"
+                >
+                  Select none
+                </button>
+              </div>
+            </div>
+            <div role="group" aria-labelledby="export-columns-label" className="flex flex-wrap gap-2">
+              {WORKQUEUE_EXPORT_COLUMNS.map((col) => {
+                const selected = selectedColumns.includes(col.key);
+                return (
+                  <button
+                    key={col.key}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => toggleColumn(col.key)}
+                    className={pill(selected)}
+                  >
+                    {col.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-x-4 gap-y-2 rounded-md border border-solid border-surface-border p-3">
-            {WORKQUEUE_EXPORT_COLUMNS.map((col) => (
-              <div key={col.key} className="flex items-center gap-2">
-                <Checkbox
-                  inputId={`export-col-${col.key}`}
-                  checked={selectedColumns.includes(col.key)}
-                  onChange={() => toggleColumn(col.key)}
-                />
-                <label htmlFor={`export-col-${col.key}`} className="text-sm text-white/[.87] cursor-pointer">
-                  {col.label}
-                </label>
-              </div>
-            ))}
+
+          <div className="grid gap-2">
+            <span id="export-format-label" className="text-sm font-medium text-app-text">
+              Format
+            </span>
+            <div role="group" aria-labelledby="export-format-label" className="flex flex-wrap gap-2">
+              {FORMAT_OPTIONS.map((o) => (
+                <button
+                  key={o.value}
+                  type="button"
+                  aria-pressed={exportFormat === o.value}
+                  onClick={() => setExportFormat(o.value)}
+                  className={pill(exportFormat === o.value)}
+                >
+                  {o.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
-        <div>
-          <label className="text-xs font-medium text-text-secondary block mb-2">Format</label>
-          <SelectButton
-            value={exportFormat}
-            options={FORMAT_OPTIONS}
-            onChange={(e) => e.value && setExportFormat(e.value)}
-            optionLabel="label"
-            optionValue="value"
-          />
+        <div className="flex items-center justify-end gap-4 border-t border-app-border px-6 py-4">
+          <button
+            type="button"
+            onClick={handleExport}
+            disabled={exporting || selectedColumns.length === 0}
+            className={buttonVariants({ variant: "brand", size: "default" })}
+          >
+            {exporting ? "Exporting…" : "Export"}
+          </button>
         </div>
-
-        <Button
-          label="Export"
-          icon="pi pi-download"
-          onClick={handleExport}
-          loading={exporting}
-          className="w-full md:w-auto"
-        />
-      </div>
+      </section>
     </div>
   );
 }

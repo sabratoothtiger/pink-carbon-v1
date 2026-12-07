@@ -45,9 +45,9 @@ export default async function AdminLayout({ children, params }: AdminLayoutProps
 
   return (
     <AuthenticatedShell accountId={accountId} requireAccountAccess={true}>
-      <div className="max-w-6xl mx-auto flex gap-6">
+      <div className="mx-auto max-w-6xl">
         <AdminNav accountId={accountId} />
-        <div className="flex-1 min-w-0">{children}</div>
+        <div className="min-w-0">{children}</div>
       </div>
     </AuthenticatedShell>
   );

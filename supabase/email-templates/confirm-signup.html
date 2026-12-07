@@ -1,0 +1,56 @@
+<!-- Supabase > Authentication > Email Templates > "Confirm sign up".
+     Subject: Confirm your Pink Carbon email
+     Paste everything below into the Message body (source) box. -->
+<!DOCTYPE html>
+<html lang="en">
+  <body style="margin:0;padding:0;background-color:#0b1220;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#0b1220;">
+      <tr>
+        <td align="center" style="padding:40px 16px;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;">
+            <!-- Wordmark -->
+            <tr>
+              <td align="center" style="padding-bottom:24px;font-family:Arial,Helvetica,sans-serif;font-size:28px;font-weight:700;letter-spacing:0.5px;">
+                <span style="color:#ec4899;">PINK</span><span style="color:#f8fafc;">CARBON</span>
+              </td>
+            </tr>
+            <!-- Card -->
+            <tr>
+              <td style="background-color:#111c33;border:1px solid #1e2a44;border-radius:16px;padding:36px 32px;font-family:Arial,Helvetica,sans-serif;color:#cbd5e1;font-size:16px;line-height:1.6;">
+                <h1 style="margin:0 0 16px;font-size:22px;line-height:1.3;color:#f8fafc;">
+                  Confirm your email
+                </h1>
+                <p style="margin:0 0 24px;">
+                  Thanks for signing up for Pink Carbon. Confirm your email address to activate your account.
+                </p>
+                <table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 28px;">
+                  <tr>
+                    <td align="center" style="border-radius:999px;background-color:#db2777;">
+                      <a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&amp;type=email&amp;next=/account"
+                         style="display:inline-block;padding:13px 32px;font-family:Arial,Helvetica,sans-serif;font-size:16px;font-weight:700;color:#ffffff;text-decoration:none;border-radius:999px;">
+                        Confirm email
+                      </a>
+                    </td>
+                  </tr>
+                </table>
+                <p style="margin:0 0 6px;font-size:13px;color:#94a3b8;">
+                  This link expires after a while and can only be used once.
+                </p>
+                <p style="margin:0;font-size:13px;color:#94a3b8;">
+                  Button not working? Copy this address into your browser:<br />
+                  <span style="word-break:break-all;color:#f472b6;">{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&amp;type=email&amp;next=/account</span>
+                </p>
+              </td>
+            </tr>
+            <!-- Footer -->
+            <tr>
+              <td align="center" style="padding-top:20px;font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#64748b;">
+                Sent to {{ .Email }}. If you weren&rsquo;t expecting this, you can ignore this email.
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>

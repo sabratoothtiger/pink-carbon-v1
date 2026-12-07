@@ -54,6 +54,29 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
   // UI element states
   const [loading, setLoading] = useState(true);
   const [showCompleted, setShowCompleted] = useState(false);
+  // user id -> first name, for "Last updated ... by <name>"
+  const [memberNames, setMemberNames] = useState<Record<string, string>>({});
+  useEffect(() => {
+    let cancelled = false;
+    createClient()
+      .from("profiles")
+      .select("id, first_name")
+      .then(({ data, error }) => {
+        if (cancelled || error || !data) return;
+        setMemberNames(Object.fromEntries(data.map((m) => [m.id, m.first_name])));
+      });
+    return () => { cancelled = true; };
+  }, [accountId]);
+  // The table fills whatever space is left under the toolbar. The virtual
+  // scroller needs a pixel height, so measure the card that holds it.
+  const [tableCard, setTableCard] = useState<HTMLDivElement | null>(null);
+  const [tableHeight, setTableHeight] = useState(0);
+  useEffect(() => {
+    if (!tableCard) return;
+    const ro = new ResizeObserver(([entry]) => setTableHeight(Math.floor(entry.contentRect.height)));
+    ro.observe(tableCard);
+    return () => ro.disconnect();
+  }, [tableCard]);
   // Data elements
   let emptyItem: WorkqueueItem = {
     id: "",
@@ -91,6 +114,10 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
     >
   >({});
   const [statusInternalNames, setStatusInternalNames] = useState<Record<number, string>>({});
+  // Stable global status names: logic compares these, since display names are customizable per org.
+  const [statusKeys, setStatusKeys] = useState<Record<number, string>>({});
+  // Staff-facing status descriptions set by the org admin (Admin > Settings).
+  const [statusDescriptions, setStatusDescriptions] = useState<Record<number, string>>({});
   const [statusExternalNames, setStatusExternalNames] = useState<Record<number, string>>({});
   const [completedStatusId, setCompletedStatusId] = useState<number>(10);
   const [extendedStatusId, setExtendedStatusId] = useState<number>(5);
@@ -98,7 +125,7 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
   const [extensions, setExtensions] = useState<Record<number, string>>({});
   const [isIdentifierAvailable, setIsIdentifierAvailable] =
     useState<boolean>(true);
-  const [returnYear, setReturnYear] = useState<number | null>(null);
+  const [returnYears, setReturnYears] = useState<number[]>([]); // empty = all years
   const [clientMessages, setClientMessages] = useState<Record<string, string>>({});
   const [accountSubdomain, setAccountSubdomain] = useState<string>("");
   const toast = useRef<Toast>(null);
@@ -162,19 +189,21 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
       try {
         let [
           workqueueData,
-          { colorMap: statusInternalColorData, nameMap: statusInternalNameData },
+          { colorMap: statusInternalColorData, nameMap: statusInternalNameData, keyMap: statusKeyData, descriptionMap: statusDescriptionData },
           { colorMap: statusExternalColorData, nameMap: statusExternalNameData },
           extensionData,
         ] = await Promise.all([
           getWorkqueueData(),
-          getStatusInternalData(),
-          getStatusExternalData(),
+          getStatusInternalData(accountId),
+          getStatusExternalData(accountId),
           getExtensionData(),
         ]);
 
         if (workqueueData) setItems(workqueueData);
         if (statusInternalColorData) setStatusColors(statusInternalColorData);
         if (statusInternalNameData) setStatusInternalNames(statusInternalNameData);
+        if (statusKeyData) setStatusKeys(statusKeyData);
+        if (statusDescriptionData) setStatusDescriptions(statusDescriptionData);
         if (statusExternalNameData) setStatusExternalNames(statusExternalNameData);
         if (extensionData) setExtensions(extensionData);
 
@@ -243,7 +272,7 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
       <Button
         icon={isExpanded ? "pi pi-eye-slash" : "pi pi-eye"}
         rounded
-        outlined
+        text
         onClick={() => toggleRowExpansion(rowData)}
         tooltip={isExpanded ? "Collapse" : "View Details"}
         tooltipOptions={{ position: "left" }}
@@ -268,14 +297,14 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
   const columns: {
     field: keyof WorkqueueItem;
     header: string;
-    body?: (rowData: WorkqueueItem) => JSX.Element | string;
+    body?: (rowData: WorkqueueItem) => React.JSX.Element | string;
   }[] = [
     { field: "position", header: "Position" },
     { field: "identifier", header: "Identifier" },
     { field: "return_year", header: "Return Year" },
     {
       field: "received_at",
-      header: "Received on",
+      header: "Received Date",
       body: receivedDateBodyTemplate,
     },
     {
@@ -328,7 +357,7 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
       const { data, error } = await supabase.rpc("is_identifier_available", {
         "p_account_id": accountId,
         "p_identifier": value,
-        "p_return_year": returnYear,
+        "p_return_year": item.return_year,
       });
       setIsIdentifierAvailable(data);
 
@@ -663,16 +692,16 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
     const clientMessage = clientMessages[clientMessageKey];
 
     return (
-      <div className="p-3 bg-gray-900 border-t border-gray-700">
+      <div className="p-3 bg-app-inset">
         
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           {/* Left Side - Internal View and Client View */}
           <div className="lg:col-span-2 space-y-4">
             {/* Internal View Section */}
-            <div className="bg-gray-800 rounded p-4 shadow-sm border border-gray-700">
+            <div className="bg-app-panel rounded-xl p-4 border border-app-border">
               <div className="flex items-center mb-3">
-                <i className="pi pi-users text-blue-400 mr-2"></i>
-                <h3 className="text-sm font-semibold text-gray-200">Internal View</h3>
+                <i className="pi pi-users text-sky-500 mr-2"></i>
+                <h3 className="text-sm font-semibold text-app-text">Internal View</h3>
               </div>
               
               {/* Basic Information */}
@@ -681,7 +710,12 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
                 <div className="grid grid-cols-3 gap-2 min-w-0">
                   {/* Identifier */}
                   <div className="min-w-0">
-                    <label className="text-xs font-medium text-gray-400 block mb-1">Identifier</label>
+                    <div className="mb-1 flex items-center gap-1">
+                      <label className="text-xs font-medium text-app-muted">Identifier</label>
+                      {!isEditingIdentifier && (
+                        <Button icon="pi pi-pencil" text rounded aria-label="Edit identifier" tooltip="Edit" tooltipOptions={{ position: "top" }} className="!h-6 !w-6 !p-0 !text-xs" onClick={() => startEdit(data, 'identifier')} />
+                      )}
+                    </div>
                     {isEditingIdentifier ? (
                       <div className="flex items-center space-x-1 min-w-0">
                         <InputText
@@ -697,16 +731,20 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
                         <Button icon="pi pi-times" size="small" severity="secondary" onClick={() => cancelEdit(data.id)} className="flex-shrink-0" />
                       </div>
                     ) : (
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm font-medium text-gray-100">{data.identifier}</span>
-                        <Button icon="pi pi-pencil" size="small" text severity="info" onClick={() => startEdit(data, 'identifier')} />
+                      <div className="flex items-center">
+                        <span className="text-sm font-medium text-app-text">{data.identifier}</span>
                       </div>
                     )}
                   </div>
 
                   {/* Return Year */}
                   <div className="min-w-0">
-                    <label className="text-xs font-medium text-gray-400 block mb-1">Return Year</label>
+                    <div className="mb-1 flex items-center gap-1">
+                      <label className="text-xs font-medium text-app-muted">Return Year</label>
+                      {!isEditingReturnYear && (
+                        <Button icon="pi pi-pencil" text rounded aria-label="Edit return year" tooltip="Edit" tooltipOptions={{ position: "top" }} className="!h-6 !w-6 !p-0 !text-xs" onClick={() => startEdit(data, 'return_year')} />
+                      )}
+                    </div>
                     {isEditingReturnYear ? (
                       <div className="flex items-center space-x-1 min-w-0">
                         <InputText
@@ -724,15 +762,19 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
                       </div>
                     ) : (
                       <div className="flex items-center justify-between">
-                        <span className="text-sm font-medium text-gray-100">{data.return_year}</span>
-                        <Button icon="pi pi-pencil" size="small" text severity="info" onClick={() => startEdit(data, 'return_year')} />
+                        <span className="text-sm font-medium text-app-text">{data.return_year}</span>
                       </div>
                     )}
                   </div>
 
                   {/* Received Date */}
                   <div className="min-w-0">
-                    <label className="text-xs font-medium text-gray-400 block mb-1">Received Date</label>
+                    <div className="mb-1 flex items-center gap-1">
+                      <label className="text-xs font-medium text-app-muted">Received Date</label>
+                      {!isEditingReceivedAt && (
+                        <Button icon="pi pi-pencil" text rounded aria-label="Edit received date" tooltip="Edit" tooltipOptions={{ position: "top" }} className="!h-6 !w-6 !p-0 !text-xs" onClick={() => startEdit(data, 'received_at')} />
+                      )}
+                    </div>
                     {isEditingReceivedAt ? (
                       <div className="flex items-center space-x-1 min-w-0">
                         <InputText
@@ -750,10 +792,9 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
                       </div>
                     ) : (
                       <div className="flex items-center justify-between">
-                        <span className="text-sm text-gray-100">
+                        <span className="text-sm text-app-text">
                           {data.received_at ? formatLocalizedDate(data.received_at, 'long') : "N/A"}
                         </span>
-                        <Button icon="pi pi-pencil" size="small" text severity="info" onClick={() => startEdit(data, 'received_at')} />
                       </div>
                     )}
                   </div>
@@ -763,7 +804,12 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
                 <div className="grid grid-cols-3 gap-2 min-w-0">
                   {/* Internal Status */}
                   <div className="min-w-0">
-                    <label className="text-xs font-medium text-gray-400 block mb-1">Status</label>
+                    <div className="mb-1 flex items-center gap-1">
+                      <label className="text-xs font-medium text-app-muted">Status</label>
+                      {!isEditingStatus && (
+                        <Button icon="pi pi-pencil" text rounded aria-label="Edit status" tooltip="Edit" tooltipOptions={{ position: "top" }} className="!h-6 !w-6 !p-0 !text-xs" onClick={() => startEdit(data, 'status_id')} />
+                      )}
+                    </div>
                     {isEditingStatus ? (
                       <div className="flex items-center space-x-1 min-w-0">
                         <Dropdown
@@ -781,16 +827,23 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
                         <Button icon="pi pi-times" size="small" severity="secondary" onClick={() => cancelEdit(data.id)} className="flex-shrink-0" />
                       </div>
                     ) : (
-                      <div className="flex items-center justify-between">
+                      <div className="flex flex-col items-start gap-1.5">
                         <Tag value={statusInternalNames[data.status_id]} severity={statusColors[data.status_id]} />
-                        <Button icon="pi pi-pencil" size="small" text severity="info" onClick={() => startEdit(data, 'status_id')} />
+                        {statusDescriptions[data.status_id] && (
+                          <span className="text-xs text-app-muted">{statusDescriptions[data.status_id]}</span>
+                        )}
                       </div>
                     )}
                   </div>
 
                   {/* Extension */}
                   <div className="min-w-0">
-                    <label className="text-xs font-medium text-gray-400 block mb-1">Extension</label>
+                    <div className="mb-1 flex items-center gap-1">
+                      <label className="text-xs font-medium text-app-muted">Extension</label>
+                      {!isEditingExtension && (statusKeys[data.status_id] === 'Extended' || statusKeys[data.status_id] === 'Completed') && (
+                        <Button icon="pi pi-pencil" text rounded aria-label="Edit extension" tooltip="Edit" tooltipOptions={{ position: "top" }} className="!h-6 !w-6 !p-0 !text-xs" onClick={() => startEdit(data, 'extension_date_id')} />
+                      )}
+                    </div>
                     {isEditingExtension ? (
                       <div className="flex items-center space-x-1 min-w-0">
                         <Dropdown
@@ -815,12 +868,9 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
                           {data.extension_date_id ? (
                             <Tag value={extensions[data.extension_date_id]} severity="danger" />
                           ) : (
-                            <span className="text-xs text-gray-400 italic">No extension date set</span>
+                            <span className="text-xs text-app-muted italic">No extension date set</span>
                           )}
                         </div>
-                        {(statusInternalNames[data.status_id] === 'Extended' || statusInternalNames[data.status_id] === 'Completed') && (
-                          <Button icon="pi pi-pencil" size="small" text severity="info" onClick={() => startEdit(data, 'extension_date_id')} />
-                        )}
                       </div>
                     )}
                   </div>
@@ -832,28 +882,28 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
             </div>
 
             {/* Client View Section */}
-            <div className="bg-gray-800 rounded p-4 shadow-sm border border-gray-700">
+            <div className="bg-app-panel rounded-xl p-4 border border-app-border">
               <div className="flex items-center mb-3">
-                <i className="pi pi-eye text-green-400 mr-2"></i>
-                <h3 className="text-sm font-semibold text-gray-200">Client View</h3>
+                <i className="pi pi-eye text-green-500 mr-2"></i>
+                <h3 className="text-sm font-semibold text-app-text">Client View</h3>
               </div>
               
               <div className="space-y-3">
                 {/* Status and Position - Same Line */}
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="text-xs font-medium text-gray-400 block mb-1">Status</label>
-                    <div className="text-sm text-gray-100">
+                    <label className="text-xs font-medium text-app-muted block mb-1">Status</label>
+                    <div className="text-sm text-app-text">
                       <Tag value={statusExternalNames[data.status_id]} severity={statusColors[data.status_id]} />
                     </div>
                   </div>
                   <div>
-                    <label className="text-xs font-medium text-gray-400 block mb-1">Position</label>
-                    <div className="text-sm text-gray-100">
+                    <label className="text-xs font-medium text-app-muted block mb-1">Position</label>
+                    <div className="text-sm text-app-text">
                       {data.external_queue_position ? (
                         <span className="font-medium">#{data.external_queue_position}</span>
                       ) : (
-                        <span className="text-gray-400 italic">N/A</span>
+                        <span className="text-app-muted italic">N/A</span>
                       )}
                     </div>
                   </div>
@@ -861,8 +911,8 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
 
                 {/* Client Message */}
                 <div>
-                  <label className="text-xs font-medium text-gray-400 block mb-1">Client Message</label>
-                  <div className="text-sm text-gray-100 bg-gray-700 rounded p-3">
+                  <label className="text-xs font-medium text-app-muted block mb-1">Client Message</label>
+                  <div className="text-sm text-app-text bg-app-inset rounded p-3">
                     {clientMessage || "Loading message..."}
                   </div>
                 </div>
@@ -872,14 +922,12 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
 
           {/* Right Side - Internal Notes */}
           <div className="lg:col-span-1">
-            <div className="bg-gray-800 rounded p-4 shadow-sm border border-gray-700 h-full">
-              <div className="flex items-center justify-between mb-3">
-                <div className="flex items-center">
-                  <i className="pi pi-file-edit text-yellow-400 mr-2"></i>
-                  <label className="text-sm font-semibold text-gray-200">Internal Notes</label>
-                </div>
+            <div className="bg-app-panel rounded-xl p-4 border border-app-border h-full">
+              <div className="flex items-center mb-3">
+                <i className="pi pi-file-edit text-amber-500 mr-2"></i>
+                <label className="text-sm font-semibold text-app-text">Internal Notes</label>
                 {!isEditingNotes && (
-                  <Button icon="pi pi-pencil" size="small" text severity="info" onClick={() => startEdit(data, 'notes')} />
+                  <Button icon="pi pi-pencil" text rounded aria-label="Edit notes" tooltip="Edit" tooltipOptions={{ position: "top" }} className="ml-1 !h-6 !w-6 !p-0 !text-xs" onClick={() => startEdit(data, 'notes')} />
                 )}
               </div>
               
@@ -915,48 +963,48 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
                     />
                     <style jsx>{`
                       .editor-container :global(.ql-toolbar) {
-                        background-color: #374151 !important;
-                        border-color: #4B5563 !important;
+                        background-color: var(--app-panel) !important;
+                        border-color: var(--app-border) !important;
                       }
                       .editor-container :global(.ql-toolbar .ql-stroke) {
-                        stroke: #E5E7EB !important;
+                        stroke: var(--app-text) !important;
                       }
                       .editor-container :global(.ql-toolbar .ql-fill) {
-                        fill: #E5E7EB !important;
+                        fill: var(--app-text) !important;
                       }
                       .editor-container :global(.ql-toolbar button:hover) {
-                        background-color: #4B5563 !important;
+                        background-color: var(--app-accent-soft) !important;
                       }
                       .editor-container :global(.ql-toolbar button.ql-active) {
-                        background-color: #6B7280 !important;
+                        background-color: var(--app-accent-soft) !important;
                       }
                       .editor-container :global(.ql-toolbar .ql-picker-label) {
-                        color: #E5E7EB !important;
+                        color: var(--app-text) !important;
                       }
                       .editor-container :global(.ql-toolbar .ql-picker-options) {
-                        background-color: #374151 !important;
-                        border-color: #4B5563 !important;
+                        background-color: var(--app-panel) !important;
+                        border-color: var(--app-border) !important;
                       }
                       .editor-container :global(.ql-toolbar .ql-picker-item) {
-                        color: #E5E7EB !important;
+                        color: var(--app-text) !important;
                       }
                       .editor-container :global(.ql-toolbar .ql-picker-item:hover) {
-                        background-color: #4B5563 !important;
+                        background-color: var(--app-accent-soft) !important;
                       }
                       .editor-container :global(.ql-container) {
-                        background-color: #1F2937 !important;
-                        color: #FFFFFF ;
-                        border-color: #4B5563 !important;
+                        background-color: var(--app-inset) !important;
+                        color: var(--app-text) ;
+                        border-color: var(--app-border) !important;
                       }
                       .editor-container :global(.ql-editor) {
-                        color: #FFFFFF;
+                        color: var(--app-text);
                       }
                       .editor-container :global(.ql-editor p) {
-                        color: #FFFFFF ; 
+                        color: var(--app-text) ; 
                       }
                       .editor-container :global(.ql-editor.ql-blank::before) {
-                        color: #FFFFFF;
-                        opacity: 0.6;
+                        color: var(--app-muted);
+                      opacity: 1;
                       }
                       .editor-container :global(.p-editor) {
                         margin-bottom: 0 !important;
@@ -972,11 +1020,11 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
                   </div>
                 </div>
               ) : (
-                <div className="text-sm text-gray-100 leading-relaxed h-full">
+                <div className="text-sm text-app-text leading-relaxed h-full">
                   {data.notes ? (
                     <div className="prose prose-sm prose-invert max-w-none" dangerouslySetInnerHTML={{ __html: data.notes }} />
                   ) : (
-                    <p className="text-gray-400 italic m-0">No internal notes available</p>
+                    <p className="text-app-muted italic m-0">No internal notes available</p>
                   )}
                 </div>
               )}
@@ -985,9 +1033,9 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
         </div>
         
         {/* Footer - Last Updated Info */}
-        <div className="mt-3 pt-2 border-t border-gray-700">
-          <div className="text-xs text-gray-500 text-left">
-            Last updated {data.last_updated_at ? formatLocalizedDateTime(data.last_updated_at) : "N/A"} by {data.last_updated_by}
+        <div className="mt-3 pt-2">
+          <div className="text-xs text-app-muted text-left">
+            Last updated {data.last_updated_at ? formatLocalizedDateTime(data.last_updated_at) : "N/A"} by {memberNames[data.last_updated_by] ?? "a team member"}
           </div>
         </div>
       </div>
@@ -1135,9 +1183,14 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
   };
 
   // Filter items based on year and completed status
+  // While searching, the year and "show completed" filters are bypassed so the
+  // search returns every match, including items those filters would hide.
+  const isSearching = globalFilterValue.trim() !== "";
   const filteredItems = items.filter(item => {
-    // Year filter - if returnYear is null, show all years
-    const yearMatches = returnYear === null || item.return_year === returnYear;
+    if (isSearching) return true;
+
+    // Year filter - if no years are selected, show all years
+    const yearMatches = returnYears.length === 0 || returnYears.includes(item.return_year);
     
     // Completed status filter - if completedStatusId is null, show all items
     const completedMatches = showCompleted ? true : (completedStatusId === null || item.status_id !== completedStatusId);
@@ -1146,7 +1199,7 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
   });
 
   return (
-    <div className="card h-full flex flex-col">
+    <div className="card flex h-full min-h-0 flex-col">
       <Toast ref={toast} position="bottom-left" />
       <WorkqueueToolbar
         showCompleted={showCompleted}
@@ -1154,12 +1207,12 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
         openNew={openNew}
         globalFilterValue={globalFilterValue}
         onGlobalFilterChange={onGlobalFilterChange}
-        returnYear={returnYear}
-        onReturnYearChange={setReturnYear}
+        returnYears={returnYears}
+        onReturnYearsChange={setReturnYears}
         items={items}
       />
       {loading ? (
-        <div className="skeleton-table flex-1">
+        <div className="app-card skeleton-table flex-1 p-4">
           <Skeleton
             shape="rectangle"
             className="mb-2"
@@ -1191,16 +1244,16 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
             ))}
         </div>
       ) : (
-        <div className="flex-1">
+        <div ref={setTableCard} className="app-card -mx-4 -mb-4 min-h-0 flex-1 overflow-hidden rounded-none border-x-0 border-b-0 md:-mx-6 md:-mb-6">
           <DataTable
             value={filteredItems}
             tableStyle={{ minWidth: "50rem" }}
             stripedRows
             reorderableRows
             scrollable
-            scrollHeight="calc(100vh - 250px)"
+            scrollHeight={`${tableHeight}px`}
             virtualScrollerOptions={{ 
-              itemSize: 70,
+              itemSize: 53,
               delay: 0,
               lazy: false 
             }}
@@ -1240,20 +1293,20 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
         footer={itemDialogFooter}
         onHide={hideItemDialog}
       >
-        <div className="p-3 bg-gray-900">
+        <div className="p-3 bg-app-inset">
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
             {/* Left Side - Basic Information */}
             <div className="lg:col-span-2 space-y-4">
-              <div className="bg-gray-800 rounded p-4 shadow-sm border border-gray-700">
+              <div className="bg-app-panel rounded-xl p-4 border border-app-border">
                 <div className="flex items-center mb-3">
-                  <i className="pi pi-file-plus text-blue-400 mr-2"></i>
-                  <h3 className="text-sm font-semibold text-gray-200">Basic Information</h3>
+                  <i className="pi pi-file-plus text-sky-500 mr-2"></i>
+                  <h3 className="text-sm font-semibold text-app-text">Basic Information</h3>
                 </div>
                 
                 {/* First Row: Identifier, Return Year, Received Date */}
                 <div className="grid grid-cols-3 gap-2 min-w-0 mb-4">
                   <div className="min-w-0">
-                    <label htmlFor="identifier" className="text-xs font-medium text-gray-400 block mb-1">
+                    <label htmlFor="identifier" className="text-xs font-medium text-app-muted block mb-1">
                       Identifier *
                     </label>
                     <InputText
@@ -1265,15 +1318,15 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
                       className={classNames("text-sm", { "p-invalid": submitted && !item.identifier })}
                     />
                     {submitted && !item.identifier && (
-                      <small className="text-red-400 text-xs">Identifier is required</small>
+                      <small className="text-red-500 text-xs">Identifier is required</small>
                     )}
                     {submitted && !isIdentifierAvailable && (
-                      <small className="text-red-400 text-xs">Identifier is already taken</small>
+                      <small className="text-red-500 text-xs">Identifier is already taken</small>
                     )}
                   </div>
 
                   <div className="min-w-0">
-                    <label htmlFor="return_year" className="text-xs font-medium text-gray-400 block mb-1">
+                    <label htmlFor="return_year" className="text-xs font-medium text-app-muted block mb-1">
                       Return Year
                     </label>
                     <InputText
@@ -1286,7 +1339,7 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
                   </div>
 
                   <div className="min-w-0">
-                    <label htmlFor="received_at" className="text-xs font-medium text-gray-400 block mb-1">
+                    <label htmlFor="received_at" className="text-xs font-medium text-app-muted block mb-1">
                       Received Date
                     </label>
                     <InputText
@@ -1302,7 +1355,7 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
                 {/* Second Row: Status, Extension, Placeholder */}
                 <div className="grid grid-cols-3 gap-2 min-w-0">
                   <div className="min-w-0">
-                    <label htmlFor="status_id" className="text-xs font-medium text-gray-400 block mb-1">
+                    <label htmlFor="status_id" className="text-xs font-medium text-app-muted block mb-1">
                       Status
                     </label>
                     <Dropdown
@@ -1320,7 +1373,7 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
                   </div>
 
                   <div className="min-w-0">
-                    <label htmlFor="extension_date_id" className="text-xs font-medium text-gray-400 block mb-1">
+                    <label htmlFor="extension_date_id" className="text-xs font-medium text-app-muted block mb-1">
                       Extension Date
                     </label>
                     <Dropdown
@@ -1339,7 +1392,7 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
                       className={classNames("text-sm", { "p-invalid": submitted && item.status_id === extendedStatusId && !item.extension_date_id })}
                     />
                     {submitted && item.status_id === extendedStatusId && !item.extension_date_id && (
-                      <small className="text-red-400 text-xs">Extension date is required for Extended status</small>
+                      <small className="text-red-500 text-xs">Extension date is required for Extended status</small>
                     )}
                   </div>
 
@@ -1351,10 +1404,10 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
 
             {/* Right Side - Notes */}
             <div className="lg:col-span-1">
-              <div className="bg-gray-800 rounded p-4 shadow-sm border border-gray-700 h-full">
+              <div className="bg-app-panel rounded-xl p-4 border border-app-border h-full">
                 <div className="flex items-center mb-3">
-                  <i className="pi pi-file-edit text-yellow-400 mr-2"></i>
-                  <label className="text-sm font-semibold text-gray-200">Internal Notes</label>
+                  <i className="pi pi-file-edit text-amber-500 mr-2"></i>
+                  <label className="text-sm font-semibold text-app-text">Internal Notes</label>
                 </div>
                 
                 <div className="editor-container">
@@ -1384,48 +1437,48 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
                   />
                   <style jsx>{`
                     .editor-container :global(.ql-toolbar) {
-                      background-color: #374151 !important;
-                      border-color: #4B5563 !important;
+                      background-color: var(--app-panel) !important;
+                      border-color: var(--app-border) !important;
                     }
                     .editor-container :global(.ql-toolbar .ql-stroke) {
-                      stroke: #E5E7EB !important;
+                      stroke: var(--app-text) !important;
                     }
                     .editor-container :global(.ql-toolbar .ql-fill) {
-                      fill: #E5E7EB !important;
+                      fill: var(--app-text) !important;
                     }
                     .editor-container :global(.ql-toolbar button:hover) {
-                      background-color: #4B5563 !important;
+                      background-color: var(--app-accent-soft) !important;
                     }
                     .editor-container :global(.ql-toolbar button.ql-active) {
-                      background-color: #6B7280 !important;
+                      background-color: var(--app-accent-soft) !important;
                     }
                     .editor-container :global(.ql-toolbar .ql-picker-label) {
-                      color: #E5E7EB !important;
+                      color: var(--app-text) !important;
                     }
                     .editor-container :global(.ql-toolbar .ql-picker-options) {
-                      background-color: #374151 !important;
-                      border-color: #4B5563 !important;
+                      background-color: var(--app-panel) !important;
+                      border-color: var(--app-border) !important;
                     }
                     .editor-container :global(.ql-toolbar .ql-picker-item) {
-                      color: #E5E7EB !important;
+                      color: var(--app-text) !important;
                     }
                     .editor-container :global(.ql-toolbar .ql-picker-item:hover) {
-                      background-color: #4B5563 !important;
+                      background-color: var(--app-accent-soft) !important;
                     }
                     .editor-container :global(.ql-container) {
-                      background-color: #1F2937 !important;
-                      color: #FFFFFF;
-                      border-color: #4B5563 !important;
+                      background-color: var(--app-inset) !important;
+                      color: var(--app-text);
+                      border-color: var(--app-border) !important;
                     }
                     .editor-container :global(.ql-editor) {
-                      color: #FFFFFF;
+                      color: var(--app-text);
                     }
                     .editor-container :global(.ql-editor p) {
-                      color: #FFFFFF; 
+                      color: var(--app-text); 
                     }
                     .editor-container :global(.ql-editor.ql-blank::before) {
-                      color: #FFFFFF;
-                      opacity: 0.6;
+                      color: var(--app-muted);
+                      opacity: 1;
                     }
                   `}</style>
                 </div>

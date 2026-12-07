@@ -18,17 +18,21 @@ export const WORKQUEUE_EXPORT_COLUMNS: WorkqueueExportColumn[] = [
   { key: "position", label: "Position" },
   { key: "identifier", label: "Identifier" },
   { key: "return_year", label: "Return Year" },
-  { key: "received_at", label: "Received On" },
+  { key: "received_at", label: "Received Date" },
   { key: "status_internal", label: "Internal Status" },
   { key: "status_external", label: "External Status" },
   { key: "extension", label: "Extension Date" },
   { key: "external_queue_position", label: "External Queue Position" },
   { key: "notes", label: "Notes" },
-  { key: "last_updated_at", label: "Last Updated" },
+  { key: "last_updated_at", label: "Last Updated Date" },
   { key: "last_updated_by", label: "Last Updated By" },
 ];
 
-export const DEFAULT_EXPORT_COLUMN_KEYS = WORKQUEUE_EXPORT_COLUMNS.map((c) => c.key);
+export const ALL_EXPORT_COLUMN_KEYS = WORKQUEUE_EXPORT_COLUMNS.map((c) => c.key);
+
+// Pre-selected in the export UI; these are available but start unchecked.
+const OFF_BY_DEFAULT = new Set(["notes", "last_updated_at", "last_updated_by"]);
+export const DEFAULT_EXPORT_COLUMN_KEYS = ALL_EXPORT_COLUMN_KEYS.filter((k) => !OFF_BY_DEFAULT.has(k));
 
 interface FetchWorkqueueExportDataOptions {
   accountId: number;
@@ -50,19 +54,19 @@ export async function fetchWorkqueueExportData({
   const supabase = createClient();
 
   const [
-    { nameMap: statusInternalNames },
+    { nameMap: statusInternalNames, keyMap: statusKeys },
     { nameMap: statusExternalNames },
     extensions,
   ] = await Promise.all([
-    getStatusInternalData(),
-    getStatusExternalData(),
+    getStatusInternalData(accountId),
+    getStatusExternalData(accountId),
     getExtensionData(),
   ]);
 
   // The rest of the app identifies the "Completed" status by name rather
   // than a hardcoded id (see the row-expansion template in
   // components/workqueue/table.tsx), so match the same way here.
-  const completedStatusId = Object.entries(statusInternalNames).find(
+  const completedStatusId = Object.entries(statusKeys).find(
     ([, name]) => name === "Completed"
   )?.[0];
 
