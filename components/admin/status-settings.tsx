@@ -269,6 +269,9 @@ export default function StatusSettings({
                   onChange={(e) => setField(s, "description", e.target.value)}
                   maxLength={500}
                 />
+                <p className="text-xs text-app-muted">
+                  The first line is the headline customers see. Add a line break for a smaller secondary message below it.
+                </p>
               </div>
             </div>
           </div>

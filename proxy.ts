@@ -16,6 +16,6 @@ export const config = {
      *   logged-out visitors too, or the landing/auth pages lose their styling)
      * Feel free to modify this pattern to include more paths.
      */
-    "/((?!_next/static|_next/image|favicon.ico|themes/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|css|woff2?)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|themes/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|css|js|woff2?)$).*)",
   ],
 }

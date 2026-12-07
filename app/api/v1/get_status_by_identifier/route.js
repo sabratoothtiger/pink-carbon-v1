@@ -42,6 +42,27 @@ export async function GET(request) {
       );
     }
 
+    // Opt-in richer response for the widget's progress tracker. The default
+    // response stays the bare status string so existing embeds keep working.
+    if (url.searchParams.get("format") === "json") {
+      const args = {
+        subdomain: subdomain,
+        return_year: Number(return_year),
+        four_digit_number: identifier,
+      };
+      const [{ data: sortOrder }, { data: returnsAhead }] = await Promise.all([
+        supabase.rpc("get_status_sort_order", args),
+        supabase.rpc("get_returns_ahead", args),
+      ]);
+      return new Response(JSON.stringify({ status: data, sort_order: sortOrder ?? null, returns_ahead: returnsAhead ?? null }), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json",
+          ...corsHeaders,
+        },
+      });
+    }
+
     return new Response(JSON.stringify(data), {
       status: 200,
       headers: { 
