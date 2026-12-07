@@ -1,3 +1,5 @@
+-- Per-user profiles: name and free-form settings. (Combines the profile table and the settings column.)
+
 -- Per-user profile (name now; add further personal settings as columns).
 create table if not exists public.profiles (
   id uuid primary key references auth.users (id) on delete cascade,
@@ -65,3 +67,8 @@ insert into public.profiles (id, first_name)
 select id, coalesce(raw_user_meta_data->>'first_name', split_part(email, '@', 1))
 from auth.users
 on conflict (id) do nothing;
+
+
+-- Free-form per-user preferences, e.g. {"theme": "light"}. Add keys as needed; no migration required.
+alter table public.profiles
+  add column if not exists settings jsonb not null default '{}'::jsonb;

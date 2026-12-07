@@ -809,7 +809,7 @@
             <g class="pc-layer" data-s="2" fill="#94a3b8">
                 <rect x="34" y="40" width="52" height="5" rx="2.5"/><rect x="34" y="52" width="44" height="5" rx="2.5"/><rect x="34" y="64" width="50" height="5" rx="2.5"/>
             </g>
-            <g class="pc-layer" data-s="3">
+            <g class="pc-layer" data-s="3" data-only="3">
                 <rect x="34" y="52" width="44" height="5" rx="2.5" fill="#f472b6" fill-opacity="0.45"/>
                 <circle cx="82" cy="78" r="12" fill="#e0f2fe" fill-opacity="0.55" stroke="#475569" stroke-width="3.5"/>
                 <path d="M91 87l12 12" stroke="#475569" stroke-width="5" stroke-linecap="round"/>
@@ -820,8 +820,6 @@
             </g>
             <g class="pc-layer" data-s="5">
                 <path d="M36 92c6-8 9 4 14-2s7-2 12-6" fill="none" stroke="#db2777" stroke-width="2.5" stroke-linecap="round"/>
-                <circle cx="86" cy="94" r="10" fill="#f472b6" stroke="#be185d" stroke-width="2"/>
-                <path d="M86 88.5l1.9 3.9 4.3.6-3.1 3 .7 4.3-3.8-2-3.8 2 .7-4.3-3.1-3 4.3-.6z" fill="#fff"/>
             </g>
             <g class="pc-layer pc-attn" data-s="99"><circle cx="98" cy="102" r="15" fill="#f59e0b" stroke="#0f172a" stroke-width="3"/>
                 <path d="M98 94v9" stroke="#0f172a" stroke-width="3.5" stroke-linecap="round"/><circle cx="98" cy="109" r="2.2" fill="#0f172a"/></g>
@@ -867,6 +865,9 @@
         layers.forEach((el) => {
             // Layers build up one stage at a time.
             const s = Number(el.getAttribute("data-s")) || 1;
+            // Some layers belong to one stage only (e.g. the magnifier while reviewing).
+            const only = el.getAttribute("data-only");
+            if (only && Number(only) !== info.stage) return;
             if (info.attention && el.classList.contains("pc-attn")) {
                 el.style.transitionDelay = "0.5s";
                 requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add("on")));
