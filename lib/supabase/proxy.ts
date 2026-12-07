@@ -43,11 +43,14 @@ export async function updateSession(request: NextRequest) {
 
   const user = data?.claims
 
-  if (
-    !user &&
-    !request.nextUrl.pathname.startsWith('/sign-in') &&
-    !request.nextUrl.pathname.startsWith('/auth')
-  ) {
+  const { pathname } = request.nextUrl
+  const isPublic =
+    pathname === '/' ||
+    ['/sign-in', '/sign-up', '/forgot-password', '/reset-password', '/auth', '/api/v1/get_status_by_identifier'].some(
+      (p) => pathname === p || pathname.startsWith(p + '/')
+    )
+
+  if (!user && !isPublic) {
     // no user, potentially respond by redirecting the user to the sign-in page
     const url = request.nextUrl.clone()
     url.pathname = '/sign-in'
@@ -74,4 +77,4 @@ export async function updateSession(request: NextRequest) {
   supabaseResponse.headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization')
 
   return supabaseResponse
-}
+}

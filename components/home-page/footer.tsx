@@ -10,11 +10,12 @@ export default function Footer() {
   };
 
   return (
-    <footer className="surface-0 p-4">
+    <footer className="surface-0">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
       <Divider />
-      <div className="py-4 flex justify-between items-center">
+      <div className="py-4 flex flex-col sm:flex-row gap-2 justify-between items-center text-center sm:text-left">
         {/* Left Section */}
-        <div className="text-600 text-sm">
+        <div className="text-slate-300 text-sm">
           &copy; {new Date().getFullYear()} Pink Carbon Software Solutions, LLC.
           All Rights Reserved.
         </div>
@@ -38,6 +39,7 @@ export default function Footer() {
             onClick={handleFacebookRedirect}
           />
         </div>
+      </div>
       </div>
     </footer>
   );

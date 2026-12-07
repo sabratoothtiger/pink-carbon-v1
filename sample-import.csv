@@ -1,0 +1,15 @@
+Client #,Tax Year,Date Received,Status,Comments
+1001,2025,1/6/2026,Received,Dropped off W-2s
+1002,2025,1/7/2026,Received,
+1003,2025,1/9/2026,Preparing,Waiting on 1099-INT
+1004,2025,1/12/2026,Awaiting Information,Need mortgage statement
+1005,2025,1/14/2026,Reviewing,
+1006,2025,1/15/2026,Ready to be Packaged,"Two states: NY and NJ"
+1007,2025,1/20/2026,Mailed for Review,Sent to client 2/3
+1008,2025,1/22/2026,Completed,Filed
+1009,2025,1/23/2026,Waiting on client,Status not in our list: map or skip it
+1010,2025,not a date,Received,Bad date: shows as can't import
+1010,2025,1/24/2026,Received,Repeated in file: skipped
+1011,2025,1/26/2026,Extended,Extended with no extension date: can't import
+,2025,1/27/2026,Received,No identifier: can't import
+1012,2024,4/10/2025,Completed,Prior year

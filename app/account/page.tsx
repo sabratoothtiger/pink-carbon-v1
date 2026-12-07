@@ -61,11 +61,11 @@ interface Account {
     return (
       <div className="max-w-6xl mx-auto">
         <div className="text-center mb-8">
-          <h1 className="text-3xl font-bold text-primary mb-2">
-            Select Organization
+          <h1 className="text-3xl font-bold text-app-text mb-2">
+            Select Account
           </h1>
-          <p className="text-text-secondary">
-            Choose the organization you want to access
+          <p className="text-app-muted">
+            Choose the account you want to access
           </p>
         </div>
 
@@ -73,18 +73,18 @@ interface Account {
           {accountsData?.map((account: Account) => (
             <Card
               key={account.id}
-              className="hover:shadow-lg transition-shadow cursor-pointer border border-surface-border"
+              className="hover:shadow-lg transition-shadow cursor-pointer border border-app-border"
             >
               <div className="p-6">
                 <div className="flex items-center justify-between mb-4">
-                  <h3 className="text-xl font-semibold text-primary">
+                  <h3 className="text-xl font-semibold text-app-text">
                     {account.display_name}
                   </h3>
-                  <i className="pi pi-building text-pink-500 text-2xl" />
+                  <i className="pi pi-building text-app-accent text-2xl" />
                 </div>
                 
                 <div className="flex items-center justify-between">
-                  <span className="text-xs text-text-secondary">
+                  <span className="text-xs text-app-muted">
                     Created {new Date(account.created_at).toLocaleDateString()}
                   </span>
                   

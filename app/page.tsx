@@ -10,7 +10,7 @@ export default async function Index() {
   return (
     <>
       <Header />
-      <main className="flex-1 flex flex-col py-14">
+      <main className="flex-1 flex flex-col">
         <Hero />
         <Features />
         <Pricing />

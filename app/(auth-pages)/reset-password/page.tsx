@@ -1,31 +1,57 @@
 import { resetPasswordAction } from "@/app/actions";
 import { SubmitButton } from "@/components/submit-button";
-import { InputText } from "primereact/inputtext";
+import { FormMessage, type Message } from "@/components/form-message";
 
-export default async function ResetPassword() {
+const inputClass = "auth-input";
+
+export default async function ResetPassword({ searchParams }: { searchParams: Promise<Message> }) {
+  const message = await searchParams;
+
   return (
-    <form className="flex flex-col w-full max-w-md p-4 gap-2 [&>input]:mb-4">
-      <h1 className="text-2xl font-medium">Reset password</h1>
-      <p className="text-sm text-foreground/60">
-        Please enter your new password below.
-      </p>
-      <label htmlFor="password">New password</label>
-      <InputText
-        type="password"
-        name="password"
-        placeholder="New password"
-        required
-      />
-      <label htmlFor="confirmPassword">Confirm password</label>
-      <InputText
-        type="password"
-        name="confirmPassword"
-        placeholder="Confirm password"
-        required
-      />
-      <SubmitButton formAction={resetPasswordAction}>
-        Reset password
-      </SubmitButton>
-    </form>
+    <div className="space-y-4">
+      <h2 className="sr-only">Reset password</h2>
+
+      <FormMessage message={message} />
+
+      <form className="space-y-4">
+        <div>
+          <label htmlFor="password" className="block text-sm font-medium text-slate-100 mb-2">
+            New password
+          </label>
+          <input
+            type="password"
+            id="password"
+            name="password"
+            required
+            autoComplete="new-password"
+            className={inputClass}
+            placeholder="New password"
+          />
+        </div>
+
+        <div>
+          <label htmlFor="confirmPassword" className="block text-sm font-medium text-slate-100 mb-2">
+            Confirm password
+          </label>
+          <input
+            type="password"
+            id="confirmPassword"
+            name="confirmPassword"
+            required
+            autoComplete="new-password"
+            className={inputClass}
+            placeholder="Confirm password"
+          />
+        </div>
+
+        <SubmitButton
+          formAction={resetPasswordAction}
+          variant="brand" size="md" className="w-full"
+          pendingText="Resetting..."
+        >
+          Reset password
+        </SubmitButton>
+      </form>
+    </div>
   );
 }

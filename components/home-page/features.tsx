@@ -8,13 +8,13 @@ export default async function Features() {
                         <h2 className="text-3xl md:text-4xl font-bold text-gray-900 mb-4">
                             Everything You Need to <span className="pink-text">Manage Tax Season</span>
                         </h2>
-                        <p className="text-xl text-gray-600 max-w-3xl mx-auto">
+                        <p className="text-xl text-gray-700 max-w-3xl mx-auto">
                             From intake to completion, Pink Carbon provides the tools and insights you need to run an efficient tax
                             practice.
                         </p>
                     </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-6 lg:gap-8">
                         <div className="bg-white rounded-xl p-6 shadow-lg hover:shadow-xl transition-shadow">
                             <div className="w-12 h-12 bg-pink-100 rounded-lg flex items-center justify-center mb-4">
                                 <svg className="w-6 h-6 text-pink-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -27,7 +27,7 @@ export default async function Features() {
                                 </svg>
                             </div>
                             <h3 className="text-xl font-semibold text-gray-900 mb-2">Queue Management</h3>
-                            <p className="text-gray-600">
+                            <p className="text-gray-700">
                                 Organize and prioritize tax returns with drag-and-drop simplicity. Never lose track of where each
                                 return stands.
                             </p>
@@ -45,7 +45,7 @@ export default async function Features() {
                                 </svg>
                             </div>
                             <h3 className="text-xl font-semibold text-gray-900 mb-2">Client Portal</h3>
-                            <p className="text-gray-600">
+                            <p className="text-gray-700">
                                 Clients can check their return status anytime with a simple widget. Reduce phone calls and improve
                                 satisfaction.
                             </p>
@@ -63,7 +63,7 @@ export default async function Features() {
                                 </svg>
                             </div>
                             <h3 className="text-xl font-semibold text-gray-900 mb-2">Analytics Dashboard</h3>
-                            <p className="text-gray-600">
+                            <p className="text-gray-700">
                                 Track performance metrics, completion times, and workflow efficiency to optimize your practice.
                             </p>
                         </div>

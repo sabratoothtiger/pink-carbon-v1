@@ -24,7 +24,7 @@ export interface StatusItem {
   id: number;
   name_internal: string;
   name_external: string;
-  description: string;
+  description_external: string;
 }
 
 export interface ExtensionItem {
