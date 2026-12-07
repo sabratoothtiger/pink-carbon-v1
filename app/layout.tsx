@@ -1,7 +1,6 @@
 import { PrimeReactProvider } from "primereact/api";
 import { Inter } from "next/font/google";
 import "./globals.css";
-import "primereact/resources/themes/lara-dark-pink/theme.css";
 
 const inter = Inter({ subsets: ["latin"] });
 
@@ -77,7 +76,25 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        {/*
+          PrimeReact theme. Its component colors are hard-coded per theme file, so light/dark means loading a
+          different file. This runs before first paint: it marks the signed-in app (`pc-app`, which scopes the
+          app overrides in globals.css), applies a saved light preference there (marketing and auth pages are
+          always dark), and writes the matching <link id="prime-theme">. It is written with document.write rather
+          than rendered by React so the server HTML never disagrees with the client (hydration), and so the
+          stylesheet stays render-blocking. lib/theme.ts swaps its href when the user toggles.
+        */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){var d=document.documentElement,app=/^\\/(account|admin)(\\/|$)/.test(location.pathname),light=false;try{light=app&&localStorage.getItem('theme')==='light'}catch(e){}if(app)d.classList.add('pc-app');if(light){d.classList.add('light');d.style.colorScheme='light'}document.write('<link id="prime-theme" rel="stylesheet" href="/themes/lara-'+(light?'light':'dark')+'-pink/theme.css">')})()`,
+          }}
+        />
+        <noscript>
+          <link rel="stylesheet" href="/themes/lara-dark-pink/theme.css" />
+        </noscript>
+      </head>
       <body className={inter.className}>
         <PrimeReactProvider>
           {children}

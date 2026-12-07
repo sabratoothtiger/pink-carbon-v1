@@ -2,11 +2,9 @@
 
 import React, { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
-import { InputText } from 'primereact/inputtext'
+import { SearchInput } from '@/components/ui/search-input'
 import { Button } from 'primereact/button'
 import { createClient } from "@/lib/supabase/client"
-import { IconField } from 'primereact/iconfield'
-import { InputIcon } from 'primereact/inputicon'
 
 interface SearchResult {
   id: string
@@ -29,10 +27,14 @@ export default function Search({ accountId }: SearchProps) {
   const [searchResults, setSearchResults] = useState<SearchResult[]>([])
   const [showSearchResults, setShowSearchResults] = useState(false)
   const [searchLoading, setSearchLoading] = useState(false)
+  // Collapsed to an icon until clicked; collapses again on blur if nothing is typed.
+  const [expanded, setExpanded] = useState(false)
   const supabase = createClient()
 
   const performSearch = async (query: string) => {
-    if (!query.trim()) {
+    // Strip characters that have meaning in PostgREST filter syntax.
+    query = query.replace(/[,()%*\\]/g, ' ').trim()
+    if (!query || !accountId) {
       setSearchResults([])
       setShowSearchResults(false)
       setSearchLoading(false)
@@ -59,7 +61,7 @@ export default function Search({ accountId }: SearchProps) {
           return_year,
           notes
         `)
-        .or(`identifier.ilike.%${query}%, notes.ilike.%${query}%`)
+        .or(`identifier.ilike.%${query}%,notes.ilike.%${query}%`)
         .limit(5)
         .eq(`account_id`, `${accountId}`)
 
@@ -71,13 +73,18 @@ export default function Search({ accountId }: SearchProps) {
 
       if (workqueueItems) {
 
+        const { data: accountRow } = await supabase
+          .from("accounts")
+          .select("status_overrides")
+          .eq("id", accountId)
+          .maybeSingle()
+        const statusOverrides = (accountRow?.status_overrides ?? {}) as Record<string, { name_internal?: string }>
+
         workqueueItems.forEach((item: any) => {
           // Use account-specific workqueue route if in account context
-          const itemHref = accountId 
-            ? `/dashboard/account/${accountId}/workqueue?item=${item.id}`
-            : `/workqueue/item/${item.id}`
+          const itemHref = `/account/${accountId}/workqueue?item=${item.id}`
             
-          const statusName = item.statuses?.name_internal
+          const statusName = statusOverrides[String(item.status_id)]?.name_internal?.trim() || item.statuses?.name_internal
             
           results.push({
             id: item.id,
@@ -124,39 +131,62 @@ export default function Search({ accountId }: SearchProps) {
     }
   }
 
+  // Search is scoped to an account, so there is nothing to search outside one.
+  if (!accountId) return null
+
+  if (!expanded) {
+    return (
+      <Button
+        icon="pi pi-search"
+        rounded
+        onClick={() => setExpanded(true)}
+        aria-label="Search"
+        tooltip="Search"
+        tooltipOptions={{ position: "bottom" }}
+      />
+    )
+  }
+
   return (
-    <div className="relative">
-      <IconField iconPosition="left" className="p-input-icon-left">
-        <InputIcon className={searchLoading ? "pi pi-spin pi-spinner" : "pi pi-search"} />
-        <InputText
-          value={searchTerm}
-          onChange={(e) => setSearchTerm(e.target.value)}
-          onFocus={() => searchTerm && setShowSearchResults(true)}
-          placeholder="Search..."
-          className="w-80 hidden md:block"
-        />
-      </IconField>
+    <div className="relative w-72 lg:w-96">
+      <SearchInput
+        value={searchTerm}
+        onChange={(e) => setSearchTerm(e.target.value)}
+        onFocus={() => searchTerm && setShowSearchResults(true)}
+        loading={searchLoading}
+        autoFocus
+        onBlur={() => {
+          if (!searchTerm) setExpanded(false)
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            setSearchTerm('')
+            setShowSearchResults(false)
+            setExpanded(false)
+          }
+        }}
+      />
       {/* Search Results Dropdown */}
       {showSearchResults && searchResults.length > 0 && (
-        <div className="absolute top-full right-0 w-96 mt-2 bg-gray-800 border border-gray-200 dark:border-gray-600 rounded-lg shadow-xl z-50 max-h-80 overflow-y-auto">
+        <div className="absolute top-full right-0 z-50 mt-2 max-h-80 w-full min-w-[20rem] overflow-y-auto rounded-xl border border-app-border bg-app-panel shadow-xl">
           {searchResults.map((result) => (
             <div
               key={`${result.type}-${result.id}`}
               onClick={() => handleResultClick(result)}
-              className="p-4 hover:bg-gray-600 dark:hover:bg-gray-700 cursor-pointer border-b border-gray-200 dark:border-gray-600 last:border-b-0 flex items-start gap-4 transition-colors duration-150"
+              className="p-4 cursor-pointer border-b border-app-border last:border-b-0 hover:bg-app-accent-soft flex items-start gap-4 transition-colors duration-150"
             >
               <div className="mt-1">
-                <i className={`${getResultIcon(result.type)} text-pink-500 text-lg`} />
+                <i className={`${getResultIcon(result.type)} text-app-accent text-lg`} />
               </div>
               <div className="flex-1 min-w-0">
-                <div className="font-semibold text-primary text-base leading-snug">{result.title}</div>
+                <div className="font-semibold text-app-text text-base leading-snug">{result.title}</div>
                 {result.subtitle && (
-                  <div className="text-sm text-text-secondary mt-1 leading-relaxed">{result.subtitle}</div>
+                  <div className="text-sm text-app-muted mt-1 leading-relaxed">{result.subtitle}</div>
                 )}
               </div>
               <div className="flex flex-col gap-2 flex-shrink-0">
                 {result.returnYear && (
-                  <span className="text-xs bg-blue-500/20 text-blue-300 px-3 py-1.5 rounded-full font-medium text-center">
+                  <span className="text-xs bg-sky-500/15 text-sky-500 px-3 py-1.5 rounded-full font-medium text-center">
                     {result.returnYear}
                   </span>
                 )}
@@ -168,8 +198,8 @@ export default function Search({ accountId }: SearchProps) {
 
       {/* No Results */}
       {showSearchResults && searchTerm && searchResults.length === 0 && !searchLoading && (
-        <div className="absolute top-full right-0 w-96 mt-2 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 rounded-lg shadow-xl z-50 p-6 text-center">
-          <div className="text-gray-600 dark:text-gray-400 text-sm leading-relaxed">
+        <div className="absolute top-full right-0 z-50 mt-2 w-full rounded-xl border border-app-border bg-app-panel p-6 text-center shadow-xl">
+          <div className="text-app-muted text-sm leading-relaxed">
             No results found for "{searchTerm}"
           </div>
         </div>

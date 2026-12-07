@@ -69,6 +69,12 @@ async function getDashboardData(accountId: string, selectedYear?: number): Promi
 
   const { data: workqueueItems, error: workqueueError } = await query as { data: WorkqueueItemWithStatus[] | null; error: any };
 
+  // Org-customized status names are display-only; logic below still keys off the stable global name.
+  const { data: accountRow } = await supabase.from('accounts').select('status_overrides').eq('id', accountId).maybeSingle();
+  const statusOverrides = (accountRow?.status_overrides ?? {}) as Record<string, { name_internal?: string }>;
+  const statusLabel = (item: WorkqueueItemWithStatus) =>
+    statusOverrides[String(item.status_id)]?.name_internal?.trim() || item.statuses?.name_internal || 'Unknown';
+
   
   // Log the first item to see the structure
   if (workqueueItems && workqueueItems.length > 0) {
@@ -123,11 +129,11 @@ async function getDashboardData(accountId: string, selectedYear?: number): Promi
   // Status distribution
   const statusCounts = new Map();
   workqueueItems.forEach(item => {
-    const statusName = item.statuses?.name_internal || 'Unknown';
+    const statusName = statusLabel(item);
     statusCounts.set(statusName, (statusCounts.get(statusName) || 0) + 1);
   });
 
-  const statusColors = ['#FF6B6B', '#4ECDC4', '#45B7D1', '#96CEB4', '#FFEAA7', '#DDA0DD'];
+  const statusColors = ['#db2777', '#8b5cf6', '#0ea5e9', '#f59e0b', '#10b981', '#64748b', '#f43f5e', '#14b8a6', '#a855f7'];
   const statusDistribution = Array.from(statusCounts.entries()).map(([status, count], index) => ({
     statusName: status,
     count,
@@ -179,7 +185,7 @@ async function getDashboardData(accountId: string, selectedYear?: number): Promi
     .map(item => ({
       id: item.id,
       identifier: item.identifier || 'Unknown',
-      action: `Updated to ${item.statuses?.name_internal || 'Unknown'}`,
+      action: `Updated to ${statusLabel(item)}`,
       timestamp: new Date(item.last_updated_at)
     }));
 

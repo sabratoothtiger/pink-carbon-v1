@@ -59,6 +59,18 @@ const config = {
         // text-text-secondary (already used throughout the app) were
         // compiling to nothing. Map them to the real values so those
         // classes actually work, and stay in sync if the theme changes.
+        // Design tokens defined in app/globals.css (dark default, html.light override).
+        app: {
+          bg: "var(--app-bg)",
+          panel: "var(--app-panel)",
+          inset: "var(--app-inset)",
+          border: "var(--app-border)",
+          text: "var(--app-text)",
+          muted: "var(--app-muted)",
+          accent: "var(--app-accent)",
+          "accent-strong": "var(--app-accent-strong)",
+          "accent-soft": "var(--app-accent-soft)",
+        },
         surface: {
           a: "var(--surface-a)",
           b: "var(--surface-b)",
