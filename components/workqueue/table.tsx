@@ -14,6 +14,7 @@ import {
   getStatusInternalData,
   getWorkqueueData,
   getStatusExternalData,
+  getStatusSortOrder,
 } from "@/lib/supabase/fetch-data";
 import { format } from "date-fns";
 import { createClient } from "@/lib/supabase/client";
@@ -21,13 +22,29 @@ import { formatLocalizedDate, formatLocalizedDateTime, formatDateForInput, conve
 import { InputText } from "primereact/inputtext";
 import { Dropdown, DropdownChangeEvent } from "primereact/dropdown";
 import WorkqueueToolbar from "./toolbar";
+import HistoryPanel from "./history";
 import { Button } from "primereact/button";
+import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "primereact/skeleton";
 import { Toast } from "primereact/toast";
 import { Editor } from "primereact/editor";
 import { classNames } from "primereact/utils";
 import { Dialog } from "primereact/dialog";
 import { FilterMatchMode } from "primereact/api";
+
+// Confirm / dismiss pair used by the bulk-status dialog and the notes editor.
+const PRIMARY_PILL = buttonVariants({
+  variant: "brand",
+  size: "sm",
+  className:
+    "rounded-full px-4 transition-colors hover:!border-app-accent hover:!bg-app-accent hover:![background-image:none] hover:!text-app-panel hover:!shadow-lg",
+});
+const CANCEL_PILL = buttonVariants({
+  variant: "ghost",
+  size: "sm",
+  className:
+    "rounded-full border border-current bg-app-panel px-4 font-semibold text-app-muted shadow-none hover:border-app-muted hover:bg-app-muted hover:text-app-panel",
+});
 
 interface WorkqueueProps {
   userId: string;
@@ -98,7 +115,6 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
   const [deleteItemDialog, setDeleteItemDialog] = useState<boolean>(false);
   const [submitted, setSubmitted] = useState<boolean>(false);    
   const [expandedRows, setExpandedRows] = useState<any>(null);
-  const [editingField, setEditingField] = useState<{[key: string]: string | null}>({});
   const [editingValues, setEditingValues] = useState<{[key: string]: any}>({});
   const [statusColors, setStatusColors] = useState<
     Record<
@@ -119,6 +135,16 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
   // Staff-facing status descriptions set by the org admin (Admin > Settings).
   const [statusDescriptions, setStatusDescriptions] = useState<Record<number, string>>({});
   const [statusExternalNames, setStatusExternalNames] = useState<Record<number, string>>({});
+  // status id -> workflow position (statuses.sort_order); drives the Client View progress tracker.
+  const [statusSortOrders, setStatusSortOrders] = useState<Record<number, number>>({});
+  // Which side card is showing next to the Internal View (toggled by the side tabs).
+  // Bulk selection (checkbox column) and the pending bulk change awaiting confirmation.
+  const [selectedItems, setSelectedItems] = useState<WorkqueueItem[]>([]);
+  const [bulkStatus, setBulkStatus] = useState<number | null>(null);
+  const [bulkConfirm, setBulkConfirm] = useState<number | null>(null);
+  const [bulkSaving, setBulkSaving] = useState(false);
+  const [sidePanel, setSidePanel] = useState<"client" | "history" | null>("client");
+  const clientViewOpen = sidePanel === "client";
   const [completedStatusId, setCompletedStatusId] = useState<number>(10);
   const [extendedStatusId, setExtendedStatusId] = useState<number>(5);
   const [receivedStatusId, setReceivedStatusId] = useState<number | null>(1);
@@ -192,11 +218,13 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
           { colorMap: statusInternalColorData, nameMap: statusInternalNameData, keyMap: statusKeyData, descriptionMap: statusDescriptionData },
           { colorMap: statusExternalColorData, nameMap: statusExternalNameData },
           extensionData,
+          sortOrderData,
         ] = await Promise.all([
           getWorkqueueData(),
           getStatusInternalData(accountId),
           getStatusExternalData(accountId),
           getExtensionData(),
+          getStatusSortOrder(),
         ]);
 
         if (workqueueData) setItems(workqueueData);
@@ -206,6 +234,7 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
         if (statusDescriptionData) setStatusDescriptions(statusDescriptionData);
         if (statusExternalNameData) setStatusExternalNames(statusExternalNameData);
         if (extensionData) setExtensions(extensionData);
+        if (sortOrderData) setStatusSortOrders(sortOrderData);
 
         // Fetch account subdomain
         await fetchAccountSubdomain();
@@ -225,6 +254,33 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
   const [filters, setFilters] = useState<DataTableFilterMeta>({
     global: { value: null, matchMode: FilterMatchMode.CONTAINS },
   });
+  // Ids of items whose identifier used to match the search (from the audit trail).
+  const [historyMatchIds, setHistoryMatchIds] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    const term = globalFilterValue.trim();
+    const lower = term.toLowerCase();
+    const direct = items.some((i) => (i.identifier ?? "").toLowerCase().includes(lower) || (i.notes ?? "").toLowerCase().includes(lower));
+    if (!term || direct) { setHistoryMatchIds(new Set()); return; }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      // Escape LIKE wildcards; drop characters that would break the or() filter syntax.
+      const safe = term.replace(/[\\%_]/g, (c) => `\\${c}`).replace(/["(),]/g, "");
+      if (!safe) return;
+      const { data, error } = await createClient()
+        .from("workqueue_history")
+        .select("workqueue_id")
+        .eq("account_id", accountId)
+        .eq("field_name", "identifier")
+        .or(`old_value.ilike."%${safe}%",new_value.ilike."%${safe}%"`)
+        .limit(200);
+      if (cancelled) return;
+      if (error) { console.error("Error searching identifier history:", error); return; }
+      setHistoryMatchIds(new Set((data ?? []).map((r: { workqueue_id: string }) => String(r.workqueue_id))));
+    }, 300);
+    return () => { cancelled = true; clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [globalFilterValue, items, accountId]);
+
   const onGlobalFilterChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const value = e.target.value;
     setFilters((prevFilters) => ({
@@ -235,14 +291,30 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
   };
 
   // Define the column formatting
-  const statusBodyTemplate = (rowData: WorkqueueItem) => {
-    return (
-      <Tag
-        value={statusInternalNames[rowData.status_id]}
-        severity={statusColors[rowData.status_id]}
-      />
-    );
-  };
+  // Status options render as the same colored tags used everywhere else.
+  const statusOptionTemplate = (opt: { id: number; name: string }) => (
+    <Tag value={opt.name} severity={statusColors[opt.id]} />
+  );
+  const statusValueTemplate = (opt: { id: number; name: string } | null, props: { placeholder?: string }) =>
+    opt ? statusOptionTemplate(opt) : <span>{props.placeholder}</span>;
+
+  // Status is changed straight from the table row; it saves on selection.
+  const statusBodyTemplate = (rowData: WorkqueueItem) => (
+    <Dropdown
+      value={rowData.status_id}
+      options={statusDropdownOptions}
+      optionLabel="name"
+      optionValue="id"
+      onChange={(e) => changeStatus(rowData, e.value)}
+      valueTemplate={() => (
+        <Tag value={statusInternalNames[rowData.status_id]} severity={statusColors[rowData.status_id]} />
+      )}
+      itemTemplate={statusOptionTemplate}
+      appendTo={typeof document !== "undefined" ? document.body : undefined}
+      aria-label="Change status"
+      className="!border-0 !bg-transparent !shadow-none [&_.p-dropdown-label]:!p-0 [&_.p-dropdown-trigger]:!hidden"
+    />
+  );
 
   const extensionBodyTemplate = (rowData: WorkqueueItem) => {
     if (rowData.extension_date_id) {
@@ -280,12 +352,16 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
     );
   };
 
-  const statusDropdownOptions = Object.entries(statusInternalNames).map(
-    ([id, name]) => ({
+  // Listed in workflow order (statuses.sort_order), not by id; unknown order falls back to id.
+  const statusDropdownOptions = Object.entries(statusInternalNames)
+    .map(([id, name]) => ({
       id: Number(id), // Ensure the ID is a number
       name: name,
-    })
-  );
+    }))
+    .sort(
+      (a, b) =>
+        (statusSortOrders[a.id] ?? 1000 + a.id) - (statusSortOrders[b.id] ?? 1000 + b.id)
+    );
   const extensionDropdownOptions = Object.entries(extensions).map(
     ([id, name]) => ({
       id: Number(id), // Ensure the ID is a number
@@ -681,12 +757,33 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
   );
 
   const rowExpansionTemplate = (data: WorkqueueItem) => {
-    const isEditingIdentifier = editingField[data.id] === 'identifier';
-    const isEditingReturnYear = editingField[data.id] === 'return_year';
-    const isEditingReceivedAt = editingField[data.id] === 'received_at';
-    const isEditingStatus = editingField[data.id] === 'status_id';
-    const isEditingExtension = editingField[data.id] === 'extension_date_id';
-    const isEditingNotes = editingField[data.id] === 'notes';
+    // Status, extension (when applicable), identifier, return year and received date save in place.
+    const currentStatusKey = statusKeys[data.status_id];
+    const extensionEditable = currentStatusKey === 'Extended' || currentStatusKey === 'Completed';
+    // Notes are always editable; Save/Cancel appear once the draft differs from what's stored.
+    const notesDraft: string | undefined = editingValues[data.id]?.notes;
+    const notesDirty = notesDraft !== undefined && notesDraft !== (data.notes ?? '');
+
+    // Side tabs: flush against the card's right edge on wide screens; the active one blends into the card.
+    const sideTab = (active: boolean) =>
+      classNames(
+        "flex cursor-pointer items-center gap-2 rounded-xl border border-app-border px-3 py-2 text-sm font-semibold tracking-wide transition-colors",
+        "lg:flex-col lg:rounded-l-none lg:rounded-r-xl lg:border-l-0 lg:px-2 lg:py-3",
+        active ? "relative z-10 bg-app-panel text-app-text lg:-ml-px" : "bg-app-inset text-app-text hover:bg-app-panel"
+      );
+
+    // 1 -> "1st", 2 -> "2nd", 11 -> "11th"
+    const ordinal = (n: number) => {
+      const v = n % 100;
+      return `${n}${["th", "st", "nd", "rd"][(v - 20) % 10] || ["th", "st", "nd", "rd"][v] || "th"}`;
+    };
+
+    // Customer-facing workflow steps in order; statuses without a workflow position are left out.
+    const trackerSteps = Object.keys(statusSortOrders)
+      .map(Number)
+      .filter((id) => statusSortOrders[id] < 1000 && statusExternalNames[id])
+      .sort((a, b) => statusSortOrders[a] - statusSortOrders[b]);
+    const currentStep = trackerSteps.indexOf(data.status_id);
 
     const clientMessageKey = `${data.identifier}-${data.return_year}`;
     const clientMessage = clientMessages[clientMessageKey];
@@ -694,252 +791,142 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
     return (
       <div className="p-3 bg-app-inset">
         
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          {/* Left Side - Internal View and Client View */}
-          <div className="lg:col-span-2 space-y-4">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-stretch lg:gap-0">
+          {/* Left - Internal View (fields + internal notes) */}
+          <div className="min-w-0 lg:flex-1">
             {/* Internal View Section */}
-            <div className="bg-app-panel rounded-xl p-4 border border-app-border">
+            <div className="bg-app-panel rounded-xl px-4 pb-4 pt-2 border border-app-border min-w-0 flex flex-col lg:h-full">
               <div className="flex items-center mb-3">
                 <i className="pi pi-users text-sky-500 mr-2"></i>
                 <h3 className="text-sm font-semibold text-app-text">Internal View</h3>
               </div>
               
+              {/* Two columns: fields | notes (stacked on narrow screens) */}
+              <div className="grid flex-1 grid-cols-1 gap-4 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
               {/* Basic Information */}
               <div className="space-y-4">
                 {/* First Row: Identifier, Return Year, Received Date */}
-                <div className="grid grid-cols-3 gap-2 min-w-0">
+                <div className="grid grid-cols-1 gap-4 min-w-0">
                   {/* Identifier */}
                   <div className="min-w-0">
                     <div className="mb-1 flex items-center gap-1">
                       <label className="text-xs font-medium text-app-muted">Identifier</label>
-                      {!isEditingIdentifier && (
-                        <Button icon="pi pi-pencil" text rounded aria-label="Edit identifier" tooltip="Edit" tooltipOptions={{ position: "top" }} className="!h-6 !w-6 !p-0 !text-xs" onClick={() => startEdit(data, 'identifier')} />
-                      )}
                     </div>
-                    {isEditingIdentifier ? (
-                      <div className="flex items-center space-x-1 min-w-0">
-                        <InputText
-                          value={editingValues[data.id]?.identifier ?? data.identifier}
-                          onChange={(e) => setEditingValues(prev => ({
-                            ...prev,
-                            [data.id]: { ...prev[data.id], identifier: e.target.value }
-                          }))}
-                          className="flex-1 text-sm min-w-0"
-                          size="small"
-                        />
-                        <Button icon="pi pi-check" size="small" severity="success" onClick={() => saveField(data, 'identifier')} className="flex-shrink-0" />
-                        <Button icon="pi pi-times" size="small" severity="secondary" onClick={() => cancelEdit(data.id)} className="flex-shrink-0" />
-                      </div>
-                    ) : (
-                      <div className="flex items-center">
-                        <span className="text-sm font-medium text-app-text">{data.identifier}</span>
-                      </div>
-                    )}
+                    <InputText
+                      value={editingValues[data.id]?.identifier ?? data.identifier ?? ""}
+                      onChange={(e) => setDraft(data.id, 'identifier', e.target.value)}
+                      onBlur={() => commitField(data, 'identifier')}
+                      onKeyDown={fieldKeyDown(data, 'identifier')}
+                      aria-label="Identifier"
+                      className="w-full min-w-0 text-sm"
+                      size="small"
+                    />
                   </div>
 
                   {/* Return Year */}
                   <div className="min-w-0">
                     <div className="mb-1 flex items-center gap-1">
                       <label className="text-xs font-medium text-app-muted">Return Year</label>
-                      {!isEditingReturnYear && (
-                        <Button icon="pi pi-pencil" text rounded aria-label="Edit return year" tooltip="Edit" tooltipOptions={{ position: "top" }} className="!h-6 !w-6 !p-0 !text-xs" onClick={() => startEdit(data, 'return_year')} />
-                      )}
                     </div>
-                    {isEditingReturnYear ? (
-                      <div className="flex items-center space-x-1 min-w-0">
-                        <InputText
-                          type="number"
-                          value={editingValues[data.id]?.return_year ?? data.return_year}
-                          onChange={(e) => setEditingValues(prev => ({
-                            ...prev,
-                            [data.id]: { ...prev[data.id], return_year: parseInt(e.target.value) }
-                          }))}
-                          className="flex-1 text-sm min-w-0"
-                          size="small"
-                        />
-                        <Button icon="pi pi-check" size="small" severity="success" onClick={() => saveField(data, 'return_year')} className="flex-shrink-0" />
-                        <Button icon="pi pi-times" size="small" severity="secondary" onClick={() => cancelEdit(data.id)} className="flex-shrink-0" />
-                      </div>
-                    ) : (
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm font-medium text-app-text">{data.return_year}</span>
-                      </div>
-                    )}
+                    <InputText
+                      type="number"
+                      value={editingValues[data.id]?.return_year ?? data.return_year ?? ""}
+                      onChange={(e) => setDraft(data.id, 'return_year', e.target.value)}
+                      onBlur={() => commitField(data, 'return_year')}
+                      onKeyDown={fieldKeyDown(data, 'return_year')}
+                      aria-label="Return year"
+                      className="w-full min-w-0 text-sm"
+                      size="small"
+                    />
                   </div>
 
                   {/* Received Date */}
                   <div className="min-w-0">
                     <div className="mb-1 flex items-center gap-1">
                       <label className="text-xs font-medium text-app-muted">Received Date</label>
-                      {!isEditingReceivedAt && (
-                        <Button icon="pi pi-pencil" text rounded aria-label="Edit received date" tooltip="Edit" tooltipOptions={{ position: "top" }} className="!h-6 !w-6 !p-0 !text-xs" onClick={() => startEdit(data, 'received_at')} />
-                      )}
                     </div>
-                    {isEditingReceivedAt ? (
-                      <div className="flex items-center space-x-1 min-w-0">
-                        <InputText
-                          type="date"
-                          value={editingValues[data.id]?.received_at ?? formatDateForInput(data.received_at)}
-                          onChange={(e) => setEditingValues(prev => ({
-                            ...prev,
-                            [data.id]: { ...prev[data.id], received_at: e.target.value }
-                          }))}
-                          className="flex-1 text-sm min-w-0"
-                          size="small"
-                        />
-                        <Button icon="pi pi-check" size="small" severity="success" onClick={() => saveField(data, 'received_at')} className="flex-shrink-0" />
-                        <Button icon="pi pi-times" size="small" severity="secondary" onClick={() => cancelEdit(data.id)} className="flex-shrink-0" />
-                      </div>
-                    ) : (
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm text-app-text">
-                          {data.received_at ? formatLocalizedDate(data.received_at, 'long') : "N/A"}
-                        </span>
-                      </div>
-                    )}
+                    <InputText
+                      type="date"
+                      value={editingValues[data.id]?.received_at ?? formatDateForInput(data.received_at)}
+                      onChange={(e) => setDraft(data.id, 'received_at', e.target.value)}
+                      onBlur={() => commitField(data, 'received_at')}
+                      onKeyDown={fieldKeyDown(data, 'received_at')}
+                      aria-label="Received date"
+                      className="w-full min-w-0 text-sm"
+                      size="small"
+                    />
                   </div>
                 </div>
 
                 {/* Second Row: Status, Extension, Placeholder */}
-                <div className="grid grid-cols-3 gap-2 min-w-0">
+                <div className="grid grid-cols-1 gap-4 min-w-0">
                   {/* Internal Status */}
                   <div className="min-w-0">
                     <div className="mb-1 flex items-center gap-1">
                       <label className="text-xs font-medium text-app-muted">Status</label>
-                      {!isEditingStatus && (
-                        <Button icon="pi pi-pencil" text rounded aria-label="Edit status" tooltip="Edit" tooltipOptions={{ position: "top" }} className="!h-6 !w-6 !p-0 !text-xs" onClick={() => startEdit(data, 'status_id')} />
+                    </div>
+                    <div className="flex flex-col gap-1.5 min-w-0">
+                      <Dropdown
+                        value={data.status_id}
+                        options={statusDropdownOptions}
+                        onChange={(e) => changeStatus(data, e.value)}
+                        optionLabel="name"
+                        optionValue="id"
+                        valueTemplate={statusValueTemplate}
+                        itemTemplate={statusOptionTemplate}
+                        className="w-full min-w-0"
+                        aria-label="Status"
+                      />
+                      {statusDescriptions[data.status_id] && (
+                        <span className="text-xs text-app-muted">{statusDescriptions[data.status_id]}</span>
                       )}
                     </div>
-                    {isEditingStatus ? (
-                      <div className="flex items-center space-x-1 min-w-0">
-                        <Dropdown
-                          value={editingValues[data.id]?.status_id ?? data.status_id}
-                          options={statusDropdownOptions}
-                          onChange={(e) => setEditingValues(prev => ({
-                            ...prev,
-                            [data.id]: { ...prev[data.id], status_id: e.value }
-                          }))}
-                          optionLabel="name"
-                          optionValue="id"
-                          className="flex-1 min-w-0"
-                        />
-                        <Button icon="pi pi-check" size="small" severity="success" onClick={() => saveField(data, 'status_id')} className="flex-shrink-0" />
-                        <Button icon="pi pi-times" size="small" severity="secondary" onClick={() => cancelEdit(data.id)} className="flex-shrink-0" />
-                      </div>
-                    ) : (
-                      <div className="flex flex-col items-start gap-1.5">
-                        <Tag value={statusInternalNames[data.status_id]} severity={statusColors[data.status_id]} />
-                        {statusDescriptions[data.status_id] && (
-                          <span className="text-xs text-app-muted">{statusDescriptions[data.status_id]}</span>
-                        )}
-                      </div>
-                    )}
                   </div>
 
                   {/* Extension */}
                   <div className="min-w-0">
                     <div className="mb-1 flex items-center gap-1">
                       <label className="text-xs font-medium text-app-muted">Extension</label>
-                      {!isEditingExtension && (statusKeys[data.status_id] === 'Extended' || statusKeys[data.status_id] === 'Completed') && (
-                        <Button icon="pi pi-pencil" text rounded aria-label="Edit extension" tooltip="Edit" tooltipOptions={{ position: "top" }} className="!h-6 !w-6 !p-0 !text-xs" onClick={() => startEdit(data, 'extension_date_id')} />
-                      )}
                     </div>
-                    {isEditingExtension ? (
-                      <div className="flex items-center space-x-1 min-w-0">
-                        <Dropdown
-                          value={editingValues[data.id]?.extension_date_id ?? data.extension_date_id ?? ""}
-                          options={extensionDropdownOptions}
-                          onChange={(e) => setEditingValues(prev => ({
-                            ...prev,
-                            [data.id]: { ...prev[data.id], extension_date_id: e.value === "" ? null : e.value }
-                          }))}
-                          optionLabel="name"
-                          optionValue="id"
-                          placeholder="No extension date set"
-                          showClear
-                          className="flex-1 min-w-0"
-                        />
-                        <Button icon="pi pi-check" size="small" severity="success" onClick={() => saveField(data, 'extension_date_id')} className="flex-shrink-0" />
-                        <Button icon="pi pi-times" size="small" severity="secondary" onClick={() => cancelEdit(data.id)} className="flex-shrink-0" />
-                      </div>
+                    {extensionEditable ? (
+                      <Dropdown
+                        value={data.extension_date_id ?? null}
+                        options={extensionDropdownOptions}
+                        onChange={(e) => saveFields(data, ['extension_date_id'], { values: { extension_date_id: e.value ?? null } })}
+                        optionLabel="name"
+                        optionValue="id"
+                        placeholder="No extension date set"
+                        showClear
+                        aria-label="Extension date"
+                        className="w-full min-w-0"
+                      />
+                    ) : data.extension_date_id ? (
+                      <Tag value={extensions[data.extension_date_id]} severity="danger" />
                     ) : (
-                      <div className="flex items-center justify-between">
-                        <div>
-                          {data.extension_date_id ? (
-                            <Tag value={extensions[data.extension_date_id]} severity="danger" />
-                          ) : (
-                            <span className="text-xs text-app-muted italic">No extension date set</span>
-                          )}
-                        </div>
-                      </div>
+                      <span className="text-xs text-app-muted italic">Only for Extended or Completed returns</span>
                     )}
                   </div>
-
-                  {/* Placeholder */}
-                  <div></div>
                 </div>
-              </div>
-            </div>
 
-            {/* Client View Section */}
-            <div className="bg-app-panel rounded-xl p-4 border border-app-border">
-              <div className="flex items-center mb-3">
-                <i className="pi pi-eye text-green-500 mr-2"></i>
-                <h3 className="text-sm font-semibold text-app-text">Client View</h3>
+              </div>
+
+            <div className="min-w-0 border-t border-app-border pt-4 md:border-l md:border-t-0 md:pl-4 md:pt-0">
+              <div className="mb-1 flex items-center gap-1">
+                <label className="text-xs font-medium text-app-muted">Notes</label>
               </div>
               
-              <div className="space-y-3">
-                {/* Status and Position - Same Line */}
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-xs font-medium text-app-muted block mb-1">Status</label>
-                    <div className="text-sm text-app-text">
-                      <Tag value={statusExternalNames[data.status_id]} severity={statusColors[data.status_id]} />
-                    </div>
-                  </div>
-                  <div>
-                    <label className="text-xs font-medium text-app-muted block mb-1">Position</label>
-                    <div className="text-sm text-app-text">
-                      {data.external_queue_position ? (
-                        <span className="font-medium">#{data.external_queue_position}</span>
-                      ) : (
-                        <span className="text-app-muted italic">N/A</span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Client Message */}
-                <div>
-                  <label className="text-xs font-medium text-app-muted block mb-1">Client Message</label>
-                  <div className="text-sm text-app-text bg-app-inset rounded p-3">
-                    {clientMessage || "Loading message..."}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Right Side - Internal Notes */}
-          <div className="lg:col-span-1">
-            <div className="bg-app-panel rounded-xl p-4 border border-app-border h-full">
-              <div className="flex items-center mb-3">
-                <i className="pi pi-file-edit text-amber-500 mr-2"></i>
-                <label className="text-sm font-semibold text-app-text">Internal Notes</label>
-                {!isEditingNotes && (
-                  <Button icon="pi pi-pencil" text rounded aria-label="Edit notes" tooltip="Edit" tooltipOptions={{ position: "top" }} className="ml-1 !h-6 !w-6 !p-0 !text-xs" onClick={() => startEdit(data, 'notes')} />
-                )}
-              </div>
-              
-              {isEditingNotes ? (
                 <div className="h-full relative">
                   <div className="editor-container mb-2">
                     <Editor
-                      value={editingValues[data.id]?.notes ?? data.notes ?? ''}
-                      onTextChange={(e) => setEditingValues(prev => ({
-                        ...prev,
-                        [data.id]: { ...prev[data.id], notes: e.htmlValue || '' }
-                      }))}
+                      value={notesDraft ?? data.notes ?? ''}
+                      onTextChange={(e) => {
+                        // Ignore the editor's own load/normalization; only real edits count.
+                        if (e.source !== 'user') return;
+                        setEditingValues(prev => ({
+                          ...prev,
+                          [data.id]: { ...prev[data.id], notes: e.htmlValue || '' }
+                        }));
+                      }}
                       style={{ height: '300px', marginBottom: '0px' }}
                       className="flex-1"
                       placeholder="Enter internal notes..."
@@ -1014,28 +1001,112 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
                       }
                     `}</style>
                   </div>
-                  <div className="flex justify-end space-x-2">
-                    <Button icon="pi pi-check" label="Save" size="small" severity="success" onClick={() => saveField(data, 'notes')} />
-                    <Button icon="pi pi-times" label="Cancel" size="small" severity="secondary" onClick={() => cancelEdit(data.id)} />
-                  </div>
-                </div>
-              ) : (
-                <div className="text-sm text-app-text leading-relaxed h-full">
-                  {data.notes ? (
-                    <div className="prose prose-sm prose-invert max-w-none" dangerouslySetInnerHTML={{ __html: data.notes }} />
-                  ) : (
-                    <p className="text-app-muted italic m-0">No internal notes available</p>
+                  {notesDirty && (
+                    <div className="flex justify-end space-x-2">
+                      <button type="button" className={CANCEL_PILL} onClick={() => cancelNotes(data.id)}>
+                        <i className="pi pi-times mr-2" aria-hidden="true" />
+                        Cancel
+                      </button>
+                      <button type="button" className={PRIMARY_PILL} onClick={() => saveField(data, 'notes')}>
+                        <i className="pi pi-check mr-2" aria-hidden="true" />
+                        Save
+                      </button>
+                    </div>
                   )}
                 </div>
-              )}
+            </div>
+              </div>
             </div>
           </div>
-        </div>
-        
-        {/* Footer - Last Updated Info */}
-        <div className="mt-3 pt-2">
-          <div className="text-xs text-app-muted text-left">
-            Last updated {data.last_updated_at ? formatLocalizedDateTime(data.last_updated_at) : "N/A"} by {memberNames[data.last_updated_by] ?? "a team member"}
+
+          {/* Client View panel; shown or hidden by its side tab */}
+          {clientViewOpen && (
+          <div className="min-w-0 lg:ml-4 lg:w-1/3 lg:flex-none">
+            <div className="bg-app-panel rounded-xl px-4 pb-4 pt-2 border border-app-border min-w-0 lg:h-full">
+              <div className="flex min-h-7 items-center mb-3">
+                <i className="pi pi-eye text-green-500 mr-2"></i>
+                <h3 className="text-sm font-semibold text-app-text">Client View</h3>
+              </div>
+
+              <div className="space-y-4">
+                  {/* Progress tracker: the workflow in statuses.sort_order, as the customer sees it */}
+                  <div>
+                    <label className="text-xs font-medium text-app-muted block mb-2">Progress</label>
+                    <ol className="m-0 list-none p-0">
+                      {trackerSteps.map((id, idx) => {
+                        const state = idx < currentStep ? "done" : idx === currentStep ? "current" : "upcoming";
+                        return (
+                          <li key={id} className="flex gap-3">
+                            <div className="flex flex-col items-center">
+                              <span
+                                className={classNames(
+                                  "flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full border-2 text-[10px]",
+                                  state === "done" && "border-app-accent bg-app-accent text-app-panel",
+                                  state === "current" && "border-app-accent bg-app-panel text-app-accent",
+                                  state === "upcoming" && "border-app-border bg-app-panel"
+                                )}
+                              >
+                                {state === "done" ? <svg viewBox="0 0 16 16" className="h-2.5 w-2.5" fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 8.5l3.5 3.5L13 4.5" /></svg> : state === "current" ? <span className="h-2 w-2 rounded-full bg-app-accent" /> : null}
+                              </span>
+                              {idx < trackerSteps.length - 1 && (
+                                <span className={classNames("w-0.5 flex-1 min-h-4", idx < currentStep ? "bg-app-accent" : "bg-app-border")} />
+                              )}
+                            </div>
+                            <span
+                              className={classNames(
+                                "pb-3 text-sm leading-5",
+                                state === "current" ? "font-semibold text-app-text" : state === "done" ? "text-app-text" : "text-app-muted"
+                              )}
+                            >
+                              {statusExternalNames[id]}
+                              {state === "current" && data.external_queue_position ? (
+                                <span className="block text-xs font-normal text-app-muted">
+                                  {ordinal(data.external_queue_position)} in the queue
+                                </span>
+                              ) : null}
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  </div>
+
+                  {/* Client Message */}
+                  <div>
+                    <label className="text-xs font-medium text-app-muted block mb-1">Client Message</label>
+                    <div className="text-sm text-app-text bg-app-inset rounded p-3">
+                      {clientMessage || "Loading message..."}
+                    </div>
+                  </div>
+              </div>
+            </div>
+          </div>
+          )}
+
+          {sidePanel === "history" && (
+            <div className="min-w-0 lg:ml-4 lg:w-1/3 lg:flex-none">
+              <HistoryPanel
+                accountId={accountId}
+                workqueueId={data.id}
+                refreshKey={String(data.last_updated_at ?? "")}
+                statusNames={statusInternalNames}
+                statusColors={statusColors}
+                extensionNames={extensions}
+                memberNames={memberNames}
+              />
+            </div>
+          )}
+
+          {/* Side tabs, attached to the right edge of the cards */}
+          <div className="flex flex-wrap gap-1 lg:flex-col lg:flex-nowrap lg:self-start lg:pt-5">
+            <button type="button" className={sideTab(clientViewOpen)} aria-pressed={clientViewOpen} onClick={() => setSidePanel((p) => (p === "client" ? null : "client"))}>
+              <i className="pi pi-eye text-green-500" aria-hidden="true" />
+              <span className="lg:[writing-mode:vertical-rl]">Client View</span>
+            </button>
+            <button type="button" className={sideTab(sidePanel === "history")} aria-pressed={sidePanel === "history"} onClick={() => setSidePanel((p) => (p === "history" ? null : "history"))}>
+              <i className="pi pi-history" aria-hidden="true" />
+              <span className="lg:[writing-mode:vertical-rl]">History</span>
+            </button>
           </div>
         </div>
       </div>
@@ -1079,33 +1150,146 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
     }
   };
 
-  const startEdit = (rowData: WorkqueueItem, field: string) => {
-    setEditingField({ ...editingField, [rowData.id]: field });
-    setEditingValues({
-      ...editingValues,
-      [rowData.id]: {
-        ...editingValues[rowData.id],
-        [field]: field === 'received_at' ? formatDateForInput(rowData.received_at) : rowData[field]
+  // Inline field editing: a draft lives in editingValues until the field is committed (blur/Enter) or reverted (Escape).
+  const skipCommit = useRef(false);
+
+  const setDraft = (rowId: string, field: string, value: any) =>
+    setEditingValues(prev => ({ ...prev, [rowId]: { ...prev[rowId], [field]: value } }));
+
+  const clearDrafts = (rowId: string, fields: string[]) =>
+    setEditingValues(prev => {
+      const next = { ...(prev[rowId] ?? {}) };
+      fields.forEach(f => delete next[f]);
+      return { ...prev, [rowId]: next };
+    });
+
+  const commitField = (rowData: WorkqueueItem, field: string) => {
+    if (skipCommit.current) {
+      skipCommit.current = false;
+      return;
+    }
+    const draft = editingValues[rowData.id]?.[field];
+    if (draft === undefined) return;
+
+    let value: any = draft;
+    if (field === 'identifier') value = String(draft).trim();
+    if (field === 'return_year') value = Number(draft);
+
+    const invalid =
+      (field === 'identifier' && value === '') ||
+      (field === 'return_year' && !Number.isInteger(value)) ||
+      (field === 'received_at' && !value);
+    const current = field === 'received_at' ? formatDateForInput(rowData.received_at) : rowData[field];
+    if (invalid || String(value ?? '') === String(current ?? '')) {
+      clearDrafts(rowData.id, [field]); // nothing to save: show the stored value again
+      return;
+    }
+    saveFields(rowData, [field], { values: { [field]: value } });
+  };
+
+  // Enter saves (by leaving the field); Escape puts the old value back.
+  const fieldKeyDown = (rowData: WorkqueueItem, field: string) => (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.currentTarget.blur();
+    } else if (e.key === 'Escape') {
+      skipCommit.current = true;
+      clearDrafts(rowData.id, [field]);
+      e.currentTarget.blur();
+    }
+  };
+
+  // Queue positions follow list order: completed items have none, "received" items also get an external position.
+  const reposition = (list: WorkqueueItem[]): WorkqueueItem[] => {
+    let newPosition = 0;
+    let newExternalQueuePosition = 0;
+    return list.map((item) => {
+      if (item.status_id === completedStatusId) {
+        return { ...item, position: null, external_queue_position: null };
       }
+      if (item.status_id === receivedStatusId) {
+        newPosition++;
+        newExternalQueuePosition++;
+        return { ...item, position: newPosition, external_queue_position: newExternalQueuePosition };
+      }
+      newPosition++;
+      return { ...item, position: newPosition, external_queue_position: null };
     });
   };
 
-  const cancelEdit = (rowId: string) => {
-    setEditingField({ ...editingField, [rowId]: null });
+  // Status saves immediately; any field edit in progress is left alone.
+  const changeStatus = (rowData: WorkqueueItem, statusId: number) => {
+    if (statusId === rowData.status_id) return;
+    saveFields(rowData, ['status_id'], { values: { status_id: statusId } });
   };
 
-  const saveField = async (rowData: WorkqueueItem, field: string) => {
+  // Rows that are both selected and currently visible (filters/search can hide selected rows).
+  const getSelectedVisible = () => {
+    const ids = new Set(selectedItems.map((i) => i.id));
+    return filteredItems.filter((i) => ids.has(i.id));
+  };
+
+  const applyBulkStatus = async () => {
+    const targets = getSelectedVisible();
+    if (bulkConfirm === null || targets.length === 0) return;
+    setBulkSaving(true);
     try {
-      const newValue = editingValues[rowData.id]?.[field];
-      let updateData: any = { 
-        [field]: newValue,
+      const ids = targets.map((i) => i.id);
+      const stamp = { last_updated_at: getCurrentUTC(), last_updated_by: userId };
+      const { error } = await supabase
+        .from("workqueue")
+        .update({ status_id: bulkConfirm, ...stamp })
+        .in("id", ids)
+        .eq("account_id", accountId);
+      if (error) throw error;
+
+      const idSet = new Set(ids);
+      const updated = items.map((i) => (idSet.has(i.id) ? { ...i, status_id: bulkConfirm, ...stamp } : i));
+      const reordered = reposition(updated);
+      const { error: reorderError } = await supabase.from("workqueue").upsert(reordered);
+      if (reorderError) throw reorderError;
+
+      setItems(reordered);
+      toast.current?.show({
+        severity: "success",
+        summary: "Updated",
+        detail: `${ids.length} ${ids.length === 1 ? "return" : "returns"} set to ${statusInternalNames[bulkConfirm]}.`,
+        life: 3000,
+      });
+      setSelectedItems([]);
+      setBulkStatus(null);
+      setBulkConfirm(null);
+    } catch (error) {
+      console.error("Error updating statuses in bulk:", error);
+      toast.current?.show({ severity: "error", summary: "Error", detail: "Failed to update the selected returns.", life: 3000 });
+    } finally {
+      setBulkSaving(false);
+    }
+  };
+
+  // Drops an unsaved notes draft so the editor shows the stored notes again.
+  const clearNotesDraft = (rowId: string) =>
+    setEditingValues(prev => {
+      const { notes: _drop, ...rest } = prev[rowId] ?? {};
+      return { ...prev, [rowId]: rest };
+    });
+  const cancelNotes = clearNotesDraft;
+
+  const saveField = (rowData: WorkqueueItem, field: string) => saveFields(rowData, [field]);
+
+  const saveFields = async (
+    rowData: WorkqueueItem,
+    fields: string[],
+    opts?: { values?: Record<string, any> }
+  ) => {
+    try {
+      let updateData: any = {
         last_updated_at: getCurrentUTC(),
         last_updated_by: userId
       };
-
-      // Handle date conversion - convert to UTC for storage
-      if (field === 'received_at') {
-        updateData[field] = convertInputDateToUTC(newValue);
+      for (const field of fields) {
+        const newValue = opts?.values ? opts.values[field] : editingValues[rowData.id]?.[field];
+        // Dates are converted to UTC for storage
+        updateData[field] = field === 'received_at' ? convertInputDateToUTC(newValue) : newValue;
       }
 
       // Update in Supabase
@@ -1124,21 +1308,8 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
       );
 
       // If status was updated, recalculate positions for all items
-      if (field === 'status_id') {
-        let newPosition = 0;
-        let newExternalQueuePosition = 0;
-        const _reorderedItems = updatedItems.map((item) => {
-          if (item.status_id === completedStatusId) {
-            return { ...item, position: null, external_queue_position: null };
-          }
-          if (item.status_id === receivedStatusId) {
-            newPosition++;
-            newExternalQueuePosition++;
-            return { ...item, position: newPosition, external_queue_position: newExternalQueuePosition };
-          }
-          newPosition++;
-          return { ...item, position: newPosition, external_queue_position: null };
-        });
+      if (fields.includes('status_id')) {
+        const _reorderedItems = reposition(updatedItems);
 
         // Update positions in Supabase
         const { error: reorderError } = await supabase
@@ -1159,16 +1330,18 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
         setItems(updatedItems);
       }
 
-      // Clear editing state
-      setEditingField({ ...editingField, [rowData.id]: null });
+      // Saved: drop the drafts so the fields show what's stored.
+      clearDrafts(rowData.id, fields);
 
     } catch (error: any) {
-      console.error(`Error updating ${field}:`, error);
+      console.error(`Error updating ${fields.join(', ')}:`, error);
+      // Failed: put the fields back to what's stored (a notes draft is kept so nothing typed is lost).
+      clearDrafts(rowData.id, fields.filter(f => f !== 'notes'));
       
       // Check for unique constraint violation (PostgreSQL error code 23505)
-      let errorMessage = `Failed to update ${field}`;
+      let errorMessage = `Failed to update ${fields.join(', ')}`;
       if ((error as any)?.code === '23505' || (error as any)?.message?.includes('23505')) {
-        if (field === 'identifier' || field === 'return_year') {
+        if (fields.includes('identifier') || fields.includes('return_year')) {
           errorMessage = "That identifier is already in use for that return year.";
         }
       }
@@ -1186,7 +1359,14 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
   // While searching, the year and "show completed" filters are bypassed so the
   // search returns every match, including items those filters would hide.
   const isSearching = globalFilterValue.trim() !== "";
+  const searchTerm = globalFilterValue.trim().toLowerCase();
+  const hasDirectMatch =
+    isSearching &&
+    items.some((i) => (i.identifier ?? "").toLowerCase().includes(searchTerm) || (i.notes ?? "").toLowerCase().includes(searchTerm));
+  // Nothing matches today, so fall back to items whose identifier used to match.
+  const usingHistory = isSearching && !hasDirectMatch && historyMatchIds.size > 0;
   const filteredItems = items.filter(item => {
+    if (usingHistory) return historyMatchIds.has(String(item.id));
     if (isSearching) return true;
 
     // Year filter - if no years are selected, show all years
@@ -1197,6 +1377,12 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
     
     return yearMatches && completedMatches;
   });
+
+  const selectedVisible = getSelectedVisible();
+  const bulkBarOpen = selectedVisible.length > 0;
+  // Keep the last count on screen while the bar slides away.
+  const lastSelectedCount = useRef(0);
+  if (bulkBarOpen) lastSelectedCount.current = selectedVisible.length;
 
   return (
     <div className="card flex h-full min-h-0 flex-col">
@@ -1210,6 +1396,8 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
         returnYears={returnYears}
         onReturnYearsChange={setReturnYears}
         items={items}
+        shownCount={filteredItems.length}
+        matchedHistory={usingHistory}
       />
       {loading ? (
         <div className="app-card skeleton-table flex-1 p-4">
@@ -1244,7 +1432,7 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
             ))}
         </div>
       ) : (
-        <div ref={setTableCard} className="app-card -mx-4 -mb-4 min-h-0 flex-1 overflow-hidden rounded-none border-x-0 border-b-0 md:-mx-6 md:-mb-6">
+        <div ref={setTableCard} className={classNames("app-card -mx-4 min-h-0 flex-1 overflow-hidden rounded-none border-x-0 border-b-0 md:-mx-6", !bulkBarOpen && "-mb-4 md:-mb-6")}>
           <DataTable
             value={filteredItems}
             tableStyle={{ minWidth: "50rem" }}
@@ -1252,14 +1440,12 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
             reorderableRows
             scrollable
             scrollHeight={`${tableHeight}px`}
-            virtualScrollerOptions={{ 
-              itemSize: 53,
-              delay: 0,
-              lazy: false 
-            }}
             onRowReorder={(e) => handleRowReorder(e.value)}
             dataKey="id"
-            filters={filters}
+            selectionMode="checkbox"
+            selection={selectedItems}
+            onSelectionChange={(e) => setSelectedItems(e.value as unknown as WorkqueueItem[])}
+            filters={usingHistory ? { global: { value: null, matchMode: FilterMatchMode.CONTAINS } } : filters}
             globalFilterFields={["identifier", "notes"]}
             expandedRows={expandedRows}
             onRowToggle={(e) => setExpandedRows(e.data)}
@@ -1272,6 +1458,7 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
             columnKey="rowReorder"
             style={{ width: "3rem" }}
           />
+          <Column selectionMode="multiple" headerStyle={{ width: "3rem" }} exportable={false} />
           {dynamicColumns}
           <Column
             body={actionBodyTemplate}
@@ -1282,6 +1469,37 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
         </DataTable>
         </div>
       )}
+
+      {/* Bulk actions: slides up from the bottom; the table above shrinks to make room. */}
+      <div
+        className={classNames(
+          "grid flex-shrink-0 transition-[grid-template-rows] duration-200 ease-out",
+          bulkBarOpen ? "grid-rows-[1fr] -mx-4 -mb-4 md:-mx-6 md:-mb-6" : "grid-rows-[0fr]"
+        )}
+        aria-hidden={!bulkBarOpen}
+      >
+        <div className="overflow-hidden">
+          <div className="flex flex-wrap items-center gap-3 border-t border-app-border bg-app-panel px-4 py-3 md:px-6">
+            <span className="text-sm font-medium text-app-text">
+              {lastSelectedCount.current.toLocaleString()} selected
+            </span>
+            <Dropdown
+              value={bulkStatus}
+              options={statusDropdownOptions}
+              optionLabel="name"
+              optionValue="id"
+              placeholder="Set status…"
+              valueTemplate={statusValueTemplate}
+              itemTemplate={statusOptionTemplate}
+              onChange={(e) => setBulkConfirm(e.value)}
+              appendTo={typeof document !== "undefined" ? document.body : undefined}
+              disabled={!bulkBarOpen}
+              className="w-56"
+            />
+            <Button label="Clear selection" text size="small" onClick={() => setSelectedItems([])} disabled={!bulkBarOpen} />
+          </div>
+        </div>
+      </div>
 
       <Dialog
         visible={itemDialog}
@@ -1486,6 +1704,34 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
             </div>
           </div>
         </div>
+      </Dialog>
+
+      <Dialog
+        visible={bulkConfirm !== null}
+        style={{ width: "30rem" }}
+        breakpoints={{ "960px": "75vw", "641px": "90vw" }}
+        header="Change status"
+        modal
+        onHide={() => setBulkConfirm(null)}
+        footer={
+          <React.Fragment>
+            <button type="button" className={CANCEL_PILL} onClick={() => setBulkConfirm(null)} disabled={bulkSaving}>
+              <i className="pi pi-times mr-2" aria-hidden="true" />
+              Cancel
+            </button>
+            <button type="button" className={PRIMARY_PILL} onClick={applyBulkStatus} disabled={bulkSaving}>
+              {bulkSaving ? <i className="pi pi-spin pi-spinner mr-2" aria-hidden="true" /> : <i className="pi pi-check mr-2" aria-hidden="true" />}
+              Apply
+            </button>
+          </React.Fragment>
+        }
+      >
+        {bulkConfirm !== null && (
+          <p className="m-0 text-sm text-app-text">
+            Set <b>{selectedVisible.length.toLocaleString()}</b> {selectedVisible.length === 1 ? "return" : "returns"} to{" "}
+            <Tag value={statusInternalNames[bulkConfirm]} severity={statusColors[bulkConfirm]} />?
+          </p>
+        )}
       </Dialog>
 
       <Dialog

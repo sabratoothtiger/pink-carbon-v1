@@ -1,385 +1,186 @@
 'use client';
 
-import { useState } from 'react';
-import { Chart } from 'primereact/chart';
-import { Card } from 'primereact/card';
-import { Badge } from 'primereact/badge';
-import { Dropdown } from 'primereact/dropdown';
+import { useRouter } from 'next/navigation';
 import { format } from 'date-fns';
-import { useTheme } from '@/lib/theme';
+import { Button } from 'primereact/button';
+import { Dropdown } from 'primereact/dropdown';
+import { applyTheme, useTheme } from '@/lib/theme';
+import { buildCsv, csvEscape, downloadCsv } from '@/utils/csv-export';
+import { extensionRate, weeksToClear } from '@/lib/dashboard-format';
+import type { DashboardData } from '@/lib/supabase/types';
+import KpiCard from './kpi-card';
+import FlowChart from './flow-chart';
+import DeadlinePanel from './deadline-panel';
+import StuckPanel from './stuck-panel';
+import StatusTrend from './status-trend';
 
-interface DashboardData {
-  totalItems: number;
-  activeItems: number;
-  completedItems: number;
-  averageProcessingTime: number;
-  statusDistribution: Array<{ statusName: string; count: number; color: string }>;
-  dailyVolume: Array<{ date: string; received: number; completed: number }>;
-  yearlyVolume: Array<{ year: number; count: number }>;
-  recentActivity: Array<{
-    id: string;
-    identifier: string;
-    action: string;
-    timestamp: Date;
-  }>;
-  queueMetrics: {
-    totalInQueue: number;
-    oldestItem: number; // days
-    receivedPercentage: number; // percentage of active items that are received
-  };
-}
+const fmt1 = (n: number | null, suffix = '') => (n === null ? '—' : `${n.toFixed(1)}${suffix}`);
 
-interface DashboardClientProps {
-  initialData: DashboardData;
-  allYears: number[];
-  accountId: string;
-}
-
-export default function DashboardClient({ initialData, allYears, accountId }: DashboardClientProps) {
-  const [selectedYear, setSelectedYear] = useState<number | undefined>(undefined);
-  const [data, setData] = useState(initialData);
-  const [loading, setLoading] = useState(false);
+export default function DashboardClient({ data }: { data: DashboardData }) {
+  const router = useRouter();
   const { theme } = useTheme();
   // Chart.js draws to a canvas, so it can't read CSS variables; pick colors per theme.
   const textColor = theme === 'light' ? '#475569' : '#94a3b8';
   const gridColor = theme === 'light' ? 'rgba(15, 23, 42, 0.08)' : 'rgba(148, 163, 184, 0.15)';
-  const sliceBorder = theme === 'light' ? '#ffffff' : '#0f172a';
 
-  const yearOptions = [
-    { label: 'All Years', value: undefined },
-    ...allYears.map(year => ({ label: year.toString(), value: year }))
+  const { now, lastYear, returnYear } = data;
+  const scopeLabel = returnYear === null ? 'All return years' : `${returnYear} returns`;
+  const lastScopeLabel = returnYear === null ? 'a year ago' : `${returnYear - 1} returns`;
+  const statusNames = Object.fromEntries(data.statuses.map((s) => [s.id, s.name])) as Record<number, string>;
+
+  const nowExt = extensionRate(now);
+  const lastExt = extensionRate(lastYear);
+  const nowWeeks = weeksToClear(now);
+  const lastWeeks = weeksToClear(lastYear);
+
+  const scopeOptions = [
+    ...data.availableYears.map((y) => ({ label: `${y} returns`, value: String(y) })),
+    { label: 'All return years', value: 'all' },
   ];
 
-  const handleYearChange = async (value: number | undefined) => {
-    setSelectedYear(value);
-    setLoading(true);
-    try {
-      // Make API call to filter data by year
-      const response = await fetch(`/api/dashboard/${accountId}?year=${value || ''}`);
-      if (response.ok) {
-        const filteredData = await response.json();
-        setData(filteredData);
-      }
-    } catch (error) {
-      console.error('Error filtering data:', error);
-    } finally {
-      setLoading(false);
+  // ---- Export: one CSV with the headline numbers and each section below them.
+  const exportCsv = () => {
+    const lines: string[] = [];
+    const section = (title: string, headers: string[], rows: (string | number | null)[][]) => {
+      lines.push(csvEscape(title), buildCsv(headers, rows), '');
+    };
+    const asOf = format(new Date(data.asOfNow), 'yyyy-MM-dd');
+    section(`Headline numbers (${scopeLabel}, as of ${asOf})`, ['Metric', 'Now', `At this time last year (${lastScopeLabel})`], [
+      ['Returns', now?.total ?? '', lastYear?.total ?? ''],
+      ['Completed', now?.completed ?? '', lastYear?.completed ?? ''],
+      ['Open', now?.active ?? '', lastYear?.active ?? ''],
+      ['Average turnaround (days)', now?.avgTurnaroundDays ?? '', lastYear?.avgTurnaroundDays ?? ''],
+      ['Extension rate (%)', nowExt === null ? '' : nowExt.toFixed(1), lastExt === null ? '' : lastExt.toFixed(1)],
+      ['Weeks to clear backlog', nowWeeks === null ? '' : nowWeeks.toFixed(1), lastWeeks === null ? '' : lastWeeks.toFixed(1)],
+      ['Completed in the last 28 days', now?.completions28d ?? '', lastYear?.completions28d ?? ''],
+    ]);
+    section('Open returns by status', ['Status', 'Open now', 'Open at this time last year'],
+      data.statuses.filter((s) => s.id !== data.completedStatusId).map((s) => {
+        const c = data.statusCounts.find((x) => x.statusId === s.id);
+        return [s.name, c?.now ?? 0, c?.lastYear ?? 0];
+      }));
+    if (data.flow) {
+      section('Weekly flow', ['Week ending', 'Received', 'Completed', 'Open at week end'],
+        data.flow.map((w) => [format(new Date(w.weekEnd), 'yyyy-MM-dd'), w.received, w.completed, w.activeEnd]));
     }
-  };
-
-  // Chart configurations
-  const pieChartData = {
-    labels: data.statusDistribution.map(s => s.statusName),
-    datasets: [{
-      data: data.statusDistribution.map(s => s.count),
-      backgroundColor: data.statusDistribution.map(s => s.color),
-      borderWidth: 2,
-      borderColor: sliceBorder
-    }]
-  };
-
-  const lineChartData = {
-    labels: data.dailyVolume.map(d => d.date),
-    datasets: [
-      {
-        label: 'Received',
-        data: data.dailyVolume.map(d => d.received),
-        borderColor: '#db2777',
-        backgroundColor: 'rgba(219, 39, 119, 0.12)',
-        tension: 0.4,
-        fill: true
-      },
-      {
-        label: 'Completed',
-        data: data.dailyVolume.map(d => d.completed),
-        borderColor: '#0ea5e9',
-        backgroundColor: 'rgba(14, 165, 233, 0.12)',
-        tension: 0.4,
-        fill: true
-      }
-    ]
-  };
-
-  const barChartData = {
-    labels: data.yearlyVolume.map(y => y.year.toString()),
-    datasets: [{
-      label: 'Items by Return Year',
-      data: data.yearlyVolume.map(y => y.count),
-      backgroundColor: '#db2777',
-      borderRadius: 6,
-      borderWidth: 0
-    }]
-  };
-
-  const chartOptions = {
-    responsive: true,
-    maintainAspectRatio: false,
-    plugins: {
-      legend: {
-        position: 'bottom' as const,
-        labels: {
-          color: textColor,
-          usePointStyle: true,
-          pointStyle: 'circle' as const,
-          font: {
-            size: 12,
-            weight: 'normal' as const
-          },
-          padding: 20
-        }
-      }
-    },
-    scales: {
-      x: {
-        ticks: {
-          color: textColor,
-          font: {
-            size: 11
-          }
-        },
-        grid: {
-          color: gridColor,
-          borderColor: gridColor
-        }
-      },
-      y: {
-        ticks: {
-          color: textColor,
-          font: {
-            size: 11
-          }
-        },
-        grid: {
-          color: gridColor,
-          borderColor: gridColor
-        }
-      }
+    if (data.deadlines) {
+      section('Returns at risk of missing a deadline', ['Return', 'Status', 'Deadline', 'Days left', 'On extension'],
+        data.deadlines.atRisk.map((r) => [r.identifier, statusNames[r.statusId] ?? '', r.deadline, r.daysLeft, r.onExtension ? 'yes' : 'no']));
     }
+    if (data.stuck) {
+      section('Waiting longer than usual', ['Return', 'Status', 'Days in status', 'Usual wait (days)'],
+        data.stuck.filter((r) => r.isSlow).map((r) => [r.identifier, statusNames[r.statusId] ?? '', Math.round(r.daysInStatus), r.typicalDays ?? '']));
+    }
+    downloadCsv(`dashboard-${returnYear ?? 'all'}-${asOf}.csv`, lines.join('\r\n'));
   };
 
-  const pieChartOptions = {
-    responsive: true,
-    maintainAspectRatio: false,
-    plugins: {
-      legend: {
-        position: 'bottom' as const,
-        labels: {
-          color: textColor,
-          usePointStyle: true,
-          pointStyle: 'circle' as const,
-          font: {
-            size: 12,
-            weight: 'normal' as const
-          },
-          padding: 20
-        }
-      }
-    }
+  // ---- Print: always on the light theme (dark backgrounds don't print), then restore.
+  const printPage = () => {
+    const restore = theme;
+    if (restore === 'dark') applyTheme('light');
+    const done = () => {
+      window.removeEventListener('afterprint', done);
+      if (restore === 'dark') applyTheme('dark');
+    };
+    window.addEventListener('afterprint', done);
+    setTimeout(() => window.print(), restore === 'dark' ? 600 : 0); // let the charts redraw in light colors
   };
 
-  const barChartOptions = {
-    responsive: true,
-    maintainAspectRatio: false,
-    plugins: {
-      legend: {
-        position: 'bottom' as const,
-        labels: {
-          color: textColor,
-          usePointStyle: true,
-          pointStyle: 'circle' as const,
-          font: {
-            size: 12,
-            weight: 'normal' as const
-          },
-          padding: 20
-        }
-      }
-    },
-    scales: {
-      x: {
-        ticks: {
-          color: textColor,
-          font: {
-            size: 11
-          },
-          align: 'center' as const
-        },
-        grid: {
-          color: gridColor,
-          borderColor: gridColor
-        }
-      },
-      y: {
-        ticks: {
-          color: textColor,
-          font: {
-            size: 11
-          }
-        },
-        grid: {
-          color: gridColor,
-          borderColor: gridColor
-        }
-      }
-    }
-  };
+  const noMetrics = !now && !lastYear;
 
   return (
-    <div className="max-w-7xl mx-auto">
-      {/* Filter Controls */}
-      <div className="mb-6">
-        <Card>
-          <div className="flex items-center gap-4">
-            <label htmlFor="year-filter" className="font-medium text-app-text">
-              Filter by Return Year:
-            </label>
-            <Dropdown
-              id="year-filter"
-              value={selectedYear}
-              options={yearOptions}
-              onChange={(e) => handleYearChange(e.value)}
-              placeholder="Select Year"
-              className="w-48"
-              disabled={loading}
-            />
-            {loading && (
-              <div className="text-sm text-app-muted">Loading...</div>
-            )}
-          </div>
-        </Card>
-      </div>
-
-      {/* KPI Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-        <Card>
-          <div className="flex items-center gap-4">
-            <span className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-xl bg-app-accent-soft text-app-accent" aria-hidden="true">
-              <i className="pi pi-inbox text-xl" />
-            </span>
-            <div>
-              <div className="text-3xl font-bold leading-none text-app-text">{data.totalItems}</div>
-              <div className="mt-1 text-sm text-app-muted">Total Items</div>
-            </div>
-          </div>
-        </Card>
-        
-        <Card>
-          <div className="flex items-center gap-4">
-            <span className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-xl bg-sky-500/10 text-sky-500" aria-hidden="true">
-              <i className="pi pi-bolt text-xl" />
-            </span>
-            <div>
-              <div className="text-3xl font-bold leading-none text-app-text">{data.activeItems}</div>
-              <div className="mt-1 text-sm text-app-muted">Active Items</div>
-            </div>
-          </div>
-        </Card>
-        
-        <Card>
-          <div className="flex items-center gap-4">
-            <span className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-xl bg-green-500/10 text-green-500" aria-hidden="true">
-              <i className="pi pi-check-circle text-xl" />
-            </span>
-            <div>
-              <div className="text-3xl font-bold leading-none text-app-text">{data.completedItems}</div>
-              <div className="mt-1 text-sm text-app-muted">Completed Items</div>
-            </div>
-          </div>
-        </Card>
-        
-        <Card>
-          <div className="flex items-center gap-4">
-            <span className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-xl bg-amber-500/10 text-amber-500" aria-hidden="true">
-              <i className="pi pi-clock text-xl" />
-            </span>
-            <div>
-              <div className="text-3xl font-bold leading-none text-app-text">{data.averageProcessingTime}</div>
-              <div className="mt-1 text-sm text-app-muted">Avg. Processing Days</div>
-            </div>
-          </div>
-        </Card>
-      </div>
-
-      {/* Charts Row */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
-        {/* Status Distribution */}
-        <Card>
-          <div className="card-header mb-4">
-            <h3 className="text-lg font-semibold text-app-text">Status Distribution</h3>
-          </div>
-          <div style={{ height: '300px' }}>
-            <Chart type="pie" data={pieChartData} options={pieChartOptions} />
-          </div>
-        </Card>
-
-        {/* Daily Volume Trend */}
-        <Card>
-          <div className="card-header mb-4">
-            <h3 className="text-lg font-semibold text-app-text">Daily Volume (Last 30 Days)</h3>
-          </div>
-          <div style={{ height: '300px' }}>
-            <Chart type="line" data={lineChartData} options={chartOptions} />
-          </div>
-        </Card>
-      </div>
-
-      {/* Second Charts Row */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
-        {/* Return Year Distribution */}
-        <Card>
-          <div className="card-header mb-4">
-            <h3 className="text-lg font-semibold text-app-text">Volume by Return Year</h3>
-          </div>
-          <div style={{ height: '300px' }}>
-            <Chart type="bar" data={barChartData} options={barChartOptions} />
-          </div>
-        </Card>
-
-        {/* Queue Metrics */}
-        <Card>
-          <div className="card-header mb-4">
-            <h3 className="text-lg font-semibold text-app-text">Queue Metrics</h3>
-          </div>
-          <div className="space-y-4">
-            <div className="flex justify-between items-center p-4 bg-app-inset rounded-xl border border-app-border">
-              <span className="font-medium">Items in Queue</span>
-              <Badge value={data.queueMetrics.totalInQueue} severity="info" size="large" />
-            </div>
-            <div className="flex justify-between items-center p-4 bg-app-inset rounded-xl border border-app-border">
-              <span className="font-medium">Oldest Item (Days)</span>
-              <Badge value={data.queueMetrics.oldestItem} severity="danger" size="large" />
-            </div>
-            <div className="flex justify-between items-center p-4 bg-app-inset rounded-xl border border-app-border">
-              <span className="font-medium">Received Items (%)</span>
-              <Badge value={`${data.queueMetrics.receivedPercentage}%`} severity="success" size="large" />
-            </div>
-          </div>
-        </Card>
-      </div>
-
-      {/* Recent Activity */}
-      <Card>
-        <div className="card-header mb-4">
-          <h3 className="text-lg font-semibold text-app-text">Recent Activity</h3>
+    <div className="mx-auto max-w-7xl space-y-6">
+      {/* Header: what you're looking at, and the controls */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="m-0 text-2xl font-semibold text-app-text">Dashboard</h1>
+          <p className="mb-0 mt-1 text-sm text-app-muted">
+            {scopeLabel} · as of {format(new Date(data.asOfNow), 'MMM d, yyyy')}, compared with {format(new Date(data.asOfLastYear), 'MMM d, yyyy')}
+            {returnYear !== null && ` (${lastScopeLabel})`}
+          </p>
         </div>
-        <div className="space-y-3">
-          {data.recentActivity.map((activity) => (
-            <div key={activity.id} className="flex justify-between items-center p-3 bg-app-inset rounded-xl border border-app-border">
-              <div>
-                <div className="font-medium text-app-text">{activity.identifier}</div>
-                <div className="text-sm text-app-muted">{activity.action}</div>
-              </div>
-              <div className="text-sm text-app-muted">
-                {format(activity.timestamp, 'MMM dd, yyyy HH:mm')} {
-                  activity.timestamp.toLocaleString('en-US', { 
-                    timeZoneName: 'short' 
-                  }).split(' ').pop()
-                }
-              </div>
-            </div>
-          ))}
+        <div className="flex flex-wrap items-center gap-3 print:hidden">
+          <Dropdown
+            value={returnYear === null ? 'all' : String(returnYear)}
+            options={scopeOptions}
+            onChange={(e) => router.push(`?year=${e.value}`)}
+            className="w-48"
+            aria-label="Season"
+          />
+          <Button icon="pi pi-download" label="Export CSV" outlined onClick={exportCsv} />
+          <Button icon="pi pi-print" label="Print" outlined onClick={printPage} />
         </div>
-      </Card>
+      </div>
+
+      {noMetrics && (
+        <p className="m-0 rounded-xl border border-app-border bg-app-panel p-4 text-sm text-app-muted">
+          The headline figures couldn&apos;t be loaded. If this is a new setup, the latest database migration may not have been applied yet.
+        </p>
+      )}
+
+      {/* Scorecard */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <KpiCard
+          label="Completed so far"
+          value={now ? String(now.completed) : '—'}
+          detail={now ? `of ${now.total} returns` : undefined}
+          now={now?.completed ?? null}
+          before={lastYear?.completed ?? null}
+          beforeText={lastYear ? String(lastYear.completed) : '—'}
+          goodWhen="up"
+        />
+        <KpiCard
+          label="Average turnaround"
+          value={fmt1(now?.avgTurnaroundDays ?? null, ' days')}
+          detail={now ? `${now.turnaroundN} completed returns` : undefined}
+          now={now?.avgTurnaroundDays ?? null}
+          before={lastYear?.avgTurnaroundDays ?? null}
+          beforeText={fmt1(lastYear?.avgTurnaroundDays ?? null, ' days')}
+          goodWhen="down"
+          decimals={1}
+          unit=" days"
+        />
+        <KpiCard
+          label="Filed on extension"
+          value={nowExt === null ? '—' : `${nowExt.toFixed(0)}%`}
+          detail={now ? `${now.onExtension} of ${now.total} returns` : undefined}
+          now={nowExt === null ? null : Math.round(nowExt)}
+          before={lastExt === null ? null : Math.round(lastExt)}
+          beforeText={lastExt === null ? '—' : `${lastExt.toFixed(0)}%`}
+          goodWhen="down"
+          unit=" pts"
+        />
+        <KpiCard
+          label="Weeks to clear backlog"
+          value={nowWeeks === null ? '—' : `${nowWeeks.toFixed(1)} wks`}
+          detail={now ? `${now.active} open · ${(now.completions28d / 4).toFixed(1)} finished a week lately` : undefined}
+          now={nowWeeks}
+          before={lastWeeks}
+          beforeText={lastWeeks === null ? '—' : `${lastWeeks.toFixed(1)} wks`}
+          goodWhen="down"
+          decimals={1}
+          unit=" wks"
+        />
+      </div>
+
+      {/* Are we on pace? */}
+      <div className="print:break-inside-avoid">
+        <StatusTrend
+          accountId={data.accountId}
+          statuses={data.statuses.map((s) => ({ id: s.id, name: s.name }))}
+          completedStatusId={data.completedStatusId}
+          returnYear={returnYear}
+          textColor={textColor}
+          gridColor={gridColor}
+        />
+      </div>
+
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+        <FlowChart flow={data.flow} now={now} lastYear={lastYear} textColor={textColor} gridColor={gridColor} />
+        <DeadlinePanel accountId={data.accountId} deadlines={data.deadlines} statusNames={statusNames} />
+      </div>
+
+      <StuckPanel data={data} />
     </div>
   );
 }

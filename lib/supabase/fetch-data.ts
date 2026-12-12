@@ -126,6 +126,21 @@ async function getStatusExternalData(accountId?: number): Promise<{
   return { colorMap, nameMap, descriptionMap };
 }
 
+/** Workflow order of statuses (statuses.sort_order): status id -> position. */
+async function getStatusSortOrder(): Promise<Record<number, number>> {
+  const supabase = createClient();
+  const { data, error } = await supabase.from("statuses").select("id, sort_order");
+  if (error) {
+    console.error("Error fetching status order:", error);
+    return {};
+  }
+  const map: Record<number, number> = {};
+  data?.forEach(({ id, sort_order }) => {
+    map[id] = sort_order;
+  });
+  return map;
+}
+
 async function getExtensionData(): Promise<Record<number, string>> {
   const supabase = createClient();
   const { data, error } = await supabase
@@ -175,6 +190,7 @@ export {
   getWorkqueueData,
   getStatusInternalData,
   getStatusExternalData,
+  getStatusSortOrder,
   getExtensionData,
   getMaxItemPosition,
   getMaxExternalQueuePosition
