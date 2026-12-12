@@ -11,6 +11,8 @@ interface WorkqueueToolbarProps {
   returnYears: number[];
   onReturnYearsChange: (years: number[]) => void;
   items: any[];
+  /** True when the shown rows matched an earlier identifier rather than the current one. */
+  matchedHistory?: boolean;
   /** Rows currently shown (after filters/search). */
   shownCount: number;
 }
@@ -25,6 +27,7 @@ export default function WorkqueueToolbar({
   onReturnYearsChange,
   items,
   shownCount,
+  matchedHistory,
 }: WorkqueueToolbarProps) {
   // The filter popover is plain Tailwind (no PrimeReact overlay/switch/dropdown)
   // so it looks right regardless of PrimeReact's theme CSS.
@@ -61,7 +64,13 @@ export default function WorkqueueToolbar({
           onChange={onGlobalFilterChange}
           className="min-w-0 flex-1 sm:max-w-sm"
         />
-        {filtersPaused && (
+        {matchedHistory && (
+          <span className="hidden items-center gap-1.5 whitespace-nowrap text-sm text-app-muted md:inline-flex">
+            <i className="pi pi-history text-xs" aria-hidden="true" />
+            No current match. Showing previous identifiers
+          </span>
+        )}
+        {!matchedHistory && filtersPaused && (
           <span className="hidden items-center gap-1.5 whitespace-nowrap text-sm text-app-muted md:inline-flex">
             <i className="pi pi-info-circle text-xs" aria-hidden="true" />
             Showing all matches, filters ignored

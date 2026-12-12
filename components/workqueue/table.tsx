@@ -254,6 +254,33 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
   const [filters, setFilters] = useState<DataTableFilterMeta>({
     global: { value: null, matchMode: FilterMatchMode.CONTAINS },
   });
+  // Ids of items whose identifier used to match the search (from the audit trail).
+  const [historyMatchIds, setHistoryMatchIds] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    const term = globalFilterValue.trim();
+    const lower = term.toLowerCase();
+    const direct = items.some((i) => (i.identifier ?? "").toLowerCase().includes(lower) || (i.notes ?? "").toLowerCase().includes(lower));
+    if (!term || direct) { setHistoryMatchIds(new Set()); return; }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      // Escape LIKE wildcards; drop characters that would break the or() filter syntax.
+      const safe = term.replace(/[\\%_]/g, (c) => `\\${c}`).replace(/["(),]/g, "");
+      if (!safe) return;
+      const { data, error } = await createClient()
+        .from("workqueue_history")
+        .select("workqueue_id")
+        .eq("account_id", accountId)
+        .eq("field_name", "identifier")
+        .or(`old_value.ilike."%${safe}%",new_value.ilike."%${safe}%"`)
+        .limit(200);
+      if (cancelled) return;
+      if (error) { console.error("Error searching identifier history:", error); return; }
+      setHistoryMatchIds(new Set((data ?? []).map((r: { workqueue_id: string }) => String(r.workqueue_id))));
+    }, 300);
+    return () => { cancelled = true; clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [globalFilterValue, items, accountId]);
+
   const onGlobalFilterChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const value = e.target.value;
     setFilters((prevFilters) => ({
@@ -1332,7 +1359,14 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
   // While searching, the year and "show completed" filters are bypassed so the
   // search returns every match, including items those filters would hide.
   const isSearching = globalFilterValue.trim() !== "";
+  const searchTerm = globalFilterValue.trim().toLowerCase();
+  const hasDirectMatch =
+    isSearching &&
+    items.some((i) => (i.identifier ?? "").toLowerCase().includes(searchTerm) || (i.notes ?? "").toLowerCase().includes(searchTerm));
+  // Nothing matches today, so fall back to items whose identifier used to match.
+  const usingHistory = isSearching && !hasDirectMatch && historyMatchIds.size > 0;
   const filteredItems = items.filter(item => {
+    if (usingHistory) return historyMatchIds.has(String(item.id));
     if (isSearching) return true;
 
     // Year filter - if no years are selected, show all years
@@ -1363,6 +1397,7 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
         onReturnYearsChange={setReturnYears}
         items={items}
         shownCount={filteredItems.length}
+        matchedHistory={usingHistory}
       />
       {loading ? (
         <div className="app-card skeleton-table flex-1 p-4">
@@ -1410,7 +1445,7 @@ export default function WorkqueueTable({ userId, accountId, selectedItemId }: Wo
             selectionMode="checkbox"
             selection={selectedItems}
             onSelectionChange={(e) => setSelectedItems(e.value as unknown as WorkqueueItem[])}
-            filters={filters}
+            filters={usingHistory ? { global: { value: null, matchMode: FilterMatchMode.CONTAINS } } : filters}
             globalFilterFields={["identifier", "notes"]}
             expandedRows={expandedRows}
             onRowToggle={(e) => setExpandedRows(e.data)}
