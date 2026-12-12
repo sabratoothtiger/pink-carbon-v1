@@ -11,6 +11,8 @@ interface WorkqueueToolbarProps {
   returnYears: number[];
   onReturnYearsChange: (years: number[]) => void;
   items: any[];
+  /** Rows currently shown (after filters/search). */
+  shownCount: number;
 }
 
 export default function WorkqueueToolbar({
@@ -22,6 +24,7 @@ export default function WorkqueueToolbar({
   returnYears,
   onReturnYearsChange,
   items,
+  shownCount,
 }: WorkqueueToolbarProps) {
   // The filter popover is plain Tailwind (no PrimeReact overlay/switch/dropdown)
   // so it looks right regardless of PrimeReact's theme CSS.
@@ -66,6 +69,9 @@ export default function WorkqueueToolbar({
         )}
       </div>
       <div className="flex items-center gap-3">
+        <span className="whitespace-nowrap text-sm text-app-muted" aria-live="polite">
+          Showing {shownCount.toLocaleString()} of {items.length.toLocaleString()}
+        </span>
         <div className="relative" ref={filterRef}>
           <Button
             icon="pi pi-filter"
