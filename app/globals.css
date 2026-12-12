@@ -43,6 +43,10 @@
   --app-accent-strong-hover: #be185d;
   --app-accent-soft: rgba(244, 114, 182, 0.14);
   --app-row-alt: rgba(148, 163, 184, 0.06);
+  --app-good: #4ade80;          /* green-400 */
+  --app-bad: #f87171;           /* red-400 */
+  --app-warn: #fbbf24;          /* amber-400 */
+  --app-info: #60a5fa;          /* blue-400 */
 }
 
 html.light {
@@ -55,6 +59,10 @@ html.light {
   --app-accent: #be185d;        /* pink-700: AA on white */
   --app-accent-soft: rgba(190, 24, 93, 0.08);
   --app-row-alt: rgba(15, 23, 42, 0.03);
+  --app-good: #15803d;          /* green-700: AA on white */
+  --app-bad: #b91c1c;           /* red-700: AA on white */
+  --app-warn: #b45309;          /* amber-700: AA on white */
+  --app-info: #1d4ed8;          /* blue-700: AA on white */
 }
 
 body {

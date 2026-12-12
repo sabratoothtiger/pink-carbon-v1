@@ -70,6 +70,10 @@ const config = {
           accent: "var(--app-accent)",
           "accent-strong": "var(--app-accent-strong)",
           "accent-soft": "var(--app-accent-soft)",
+          good: "var(--app-good)",
+          bad: "var(--app-bad)",
+          warn: "var(--app-warn)",
+          info: "var(--app-info)",
         },
         surface: {
           a: "var(--surface-a)",

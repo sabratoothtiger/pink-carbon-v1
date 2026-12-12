@@ -213,12 +213,12 @@ export default function Shell({
   )
 
   return (
-    <div className="flex h-screen flex-col bg-app-bg text-app-text">
+    <div className="flex h-screen flex-col bg-app-bg text-app-text print:block print:h-auto">
       <ThemeSync />
       <Tooltip key={collapsed ? "collapsed" : "expanded"} target="[data-pr-tooltip]" showDelay={150} />
 
       {/* Top bar */}
-      <header className="flex h-16 flex-shrink-0 items-center justify-between border-b border-app-border bg-app-bg px-4 md:px-6">
+      <header className="flex h-16 flex-shrink-0 print:hidden items-center justify-between border-b border-app-border bg-app-bg px-4 md:px-6">
         <div className="flex items-center gap-3">
           <Button
             icon="pi pi-bars"
@@ -265,11 +265,11 @@ export default function Shell({
         </div>
       </Sidebar>
 
-      <div className="flex flex-1 overflow-hidden">
+      <div className="flex flex-1 overflow-hidden print:block print:overflow-visible">
         {/* Desktop sidebar: icons only at md, labeled at lg */}
         <aside
           className={cn(
-            "relative hidden flex-shrink-0 border-r border-app-border bg-app-bg p-3 md:block",
+            "relative hidden flex-shrink-0 border-r border-app-border bg-app-bg p-3 md:block print:hidden",
             animate && "transition-[width] duration-200",
             collapsed ? "w-16" : "w-60"
           )}
@@ -286,7 +286,7 @@ export default function Shell({
           </button>
         </aside>
 
-        <main className="flex-1 overflow-auto p-4 md:p-6">{children}</main>
+        <main className="flex-1 overflow-auto p-4 md:p-6 print:overflow-visible print:p-0">{children}</main>
       </div>
     </div>
   )
