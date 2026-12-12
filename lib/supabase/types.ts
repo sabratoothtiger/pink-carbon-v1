@@ -31,3 +31,16 @@ export interface ExtensionItem {
   id: number;
   name: string;
 }
+export type HistoryField = "status_id" | "identifier" | "return_year" | "received_at" | "extension_date_id" | "notes";
+
+export interface HistoryEntry {
+  id: number;
+  workqueue_id: string;
+  account_id: number;
+  identifier: string | null; // snapshot at the time of the change
+  field_name: HistoryField;
+  old_value: string | null; // null = no previous value (status: item created)
+  new_value: string | null;
+  changed_by: string | null;
+  changed_at: string;
+}
